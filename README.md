@@ -1,12 +1,12 @@
 # PS4 App2USB Manager
 
-Ein leichtgewichtiges Open-Source-Tool (reines Python 3.10+, **ohne externe Abhängigkeiten**) für jailbroken PS4-Konsolen mit **GoldHEN**, um Spiele komfortabel zwischen **interner HDD (`INT`)** und **externer USB-Platte (`USB`)** in **beide Richtungen** zu verwalten.
+A lightweight, **zero-dependency Python 3.10+** tool for jailbroken PS4 consoles running **GoldHEN** to manage PS4 games between the **internal HDD (`INT`)** and an **external USB drive (`USB`)** in **both directions**.
 
 ---
 
 ## Screenshots
 
-| Desktop Web-GUI (EN / DE) | Mobile Ansicht |
+| Desktop Web-GUI (EN / DE) | Mobile View |
 | :---: | :---: |
 | ![Desktop Web-GUI](docs/screenshots/desktop.png) | <img src="docs/screenshots/mobile.png" width="260" alt="Mobile Web-GUI"> |
 
@@ -14,100 +14,101 @@ Ein leichtgewichtiges Open-Source-Tool (reines Python 3.10+, **ohne externe Abh�
 
 ## Features
 
-* **Web-GUI (im ganzen Heimnetz erreichbar):**
-  * Übersicht aller installierten Spiele inkl. **ausgeschriebener Titel** (`param.sfo`), Version, Größe und Speicherort (`INT` / `USB`)
-  * **Spiele-Icons (`icon0.png`)** direkt per FTP geladen (gedrosselt auf max. 2 parallele Verbindungen + lokaler Disk-Cache unter `~/.cache/ps4-app2usb/icons/`)
-  * **Opt-In (`MODE_MOVE`) & Opt-Out (`Ignore-Liste`)** direkt umschaltbar
-  * **Größen-Regeln & Pin-Funktion:** z. B. *„Alle Spiele ≥ 10 GB auf USB, Rest intern“* + feste Ausnahmen (`📌`)
-  * **Dry-Run-Vorschau:** zeigt vorab genau, wie viele Spiele/GB nach USB bzw. zurück auf Intern wandern
-  * **`app2usb.ini`-Editor** mit automatischer Read-Back-Verifizierung
-  * **Payload-Trigger:** sendet `/data/payloads/ps4-app2usb.bin` direkt an den GoldHEN BinLoader (`Port 9090`)
-  * **Rückweg (`USB → Intern`):** streamt Base-PKG, Updates (`patch.pkg`) und DLCs (`ac.pkg`) per FTP zurück auf Intern (ohne lokalen Zwischenspeicher, mit 64-Bit-Größenprüfung)
-  * **Orphan-Cleaner:** erkennt und bereinigt verwaiste/unvollständige USB-Metadaten-Ordner (ohne `.pkg`), die `app2usb` sonst blockieren
+* **LAN-Accessible Web-GUI (EN / DE, mobile-friendly):**
+  * Lists all installed games with **real titles** (`param.sfo`), version, size, and storage location (`INT` / `USB`)
+  * Fetches and caches **game icons (`icon0.png`)** over FTP (throttled to max 2 concurrent connections + disk cache under `~/.cache/ps4-app2usb/icons/`)
+  * **LAN Auto-Discovery:** Automatically finds your PS4 running GoldHEN FTP (`2121`)
+  * **Opt-In (`MODE_MOVE`) & Opt-Out** toggle, **Select All / Deselect All**, search, location filter, and **size rules** (e.g. *"Move games ≥ 10 GB to USB, keep < 10 GB internal"*)
+  * **🔒 Lock to Internal:** Lock favorite games so neither *Select All* nor size rules can mark them for USB
+  * **Dry-Run preview:** Shows exact game counts and GB moving `→ USB` and `→ INT` before applying
+  * **`app2usb.ini` editor** with read-back verification
+  * **Bundled `ps4-app2usb.bin` & BinLoader (`Port 9090`):** Uploads `ps4-app2usb.bin` to `/data/payloads/` if missing and triggers it via BinLoader (with a fallback note for *Payload Guest*)
+  * **Move Back (`USB → Internal`):** Streams base `app.pkg`, `patch.pkg`, and `addcont` DLCs back from USB to Internal via `.tmp`, verifies exact 64-bit size, swaps the symlink atomically, and cleans up empty USB folders using **0 GB** of local disk space
+  * **USB Leftover Cleanup:** Detects empty or incomplete metadata-only folders on `/mnt/usb0/PS4/` (without `.pkg`), explains them in a banner, and removes them safely after confirmation
 * **Headless TUI (`curses`):**
-  * Ideal für SSH / Server ohne Desktop
-  * Navigation mit Pfeiltasten/`j`/`k`, **Leertaste** zum An-/Abwählen der ausgeschriebenen Titel, `/` Suche, `f` Filter, `p` Pin, `Enter` Dry-Run & Ausführung
-* **CLI:** Skriptbare Befehle für Automatisierung (`discover`, `scan`, `sync-ini`, `move-back`, `clean-orphans`, `trigger-payload`)
+  * Great over SSH or on headless servers
+  * Navigate with arrow keys / `j` / `k`, toggle games with **Spacebar**, search with `/`, filter with `f`, lock with `p`, apply rules with `1`, confirm with `Enter`
+* **CLI:** Scriptable commands (`discover`, `scan`, `sync-ini`, `move-back`, `clean-orphans`, `trigger-payload`)
 
 ---
 
-## Schnellstart (ohne `pip install`)
+## Quick Start (No `pip install` needed)
 
 ```bash
 git clone https://github.com/Snikeman-hub/ps4-app2usb-manager.git
 cd ps4-app2usb-manager
 
-# 1. Web-GUI starten (im Heimnetz unter http://<PC-IP>:8765 erreichbar)
+# 1. Start Web-GUI (reachable on your LAN at http://<host-ip>:8765)
 python3 -m ps4_manager gui --host 0.0.0.0 --port 8765
 
-# 2. Headless TUI (z. B. per SSH) mit Leertasten-Auswahl
-python3 -m ps4_manager --ip 192.168.2.164 tui
+# 2. Start Headless TUI (Spacebar multi-select)
+python3 -m ps4_manager --ip 192.168.2.179 tui
 ```
 
-Optional als Paket installierbar (`pip install -e .`), danach steht direkt `ps4-app2usb` als Befehl bereit.
+Optionally install as a package (`pip install -e .`) to expose the `ps4-app2usb` command.
 
 ---
 
-## Docker / Docker Compose (Empfohlen für Homelab / Server)
+## Docker / Docker Compose (Recommended for Homelab)
 
-Mit `network_mode: host` funktionieren Web-GUI (`Port 8765`), FTP-Transfers und das LAN Auto-Discovery direkt im Heimnetz:
+Using `network_mode: host` enables Web-GUI (`Port 8765`), FTP streaming, and LAN Auto-Discovery out of the box:
 
 ```bash
 docker compose up -d --build
 ```
 
-Danach ist die Web-GUI unter `http://<Server-IP>:8765` erreichbar.  
-Die Headless-TUI lässt sich bei Bedarf direkt im laufenden Container öffnen:
+Open `http://<server-ip>:8765` in your browser.  
+You can also launch the headless TUI inside the running container:
 
 ```bash
 docker exec -it ps4-app2usb-manager python3 -m ps4_manager tui
 ```
 
-Config und gecachte Icons liegen persistent unter `./data/config` und `./data/cache`.
+Config and cached icons are persisted in `./data/config` and `./data/cache`.
 
 ---
 
-## CLI-Befehle
+## CLI Examples
 
 ```bash
-# PS4 mit aktivem GoldHEN FTP im lokalen Netz suchen
+# Find PS4 running GoldHEN FTP on the local network
 python3 -m ps4_manager discover
 
-# Installierte Spiele inkl. Ort (INT/USB) und Größe auflisten
-python3 -m ps4_manager --ip 192.168.2.164 scan
+# List installed games with location (INT/USB) and size
+python3 -m ps4_manager --ip 192.168.2.179 scan
 
-# app2usb.ini aktualisieren (z. B. alles >= 10 GB auf USB, Yakuza-IDs ausnehmen)
-python3 -m ps4_manager --ip 192.168.2.164 sync-ini --min-gb 10 --exclude CUSA06997,CUSA10634,CUSA54714
+# Update app2usb.ini (e.g. >= 10 GB to USB, keep specific IDs internal)
+python3 -m ps4_manager --ip 192.168.2.179 sync-ini --min-gb 10 --exclude CUSA06997,CUSA10634,CUSA54714
 
-# USB-Spiele unter 10 GB sauber per FTP zurück auf Intern holen
-python3 -m ps4_manager --ip 192.168.2.164 move-back --max-gb 10
+# Move USB games smaller than 10 GB back to Internal via FTP
+python3 -m ps4_manager --ip 192.168.2.179 move-back --max-gb 10
 
-# Verwaiste USB-Metadaten-Ordner bereinigen
-python3 -m ps4_manager --ip 192.168.2.164 clean-orphans
+# Clean incomplete/empty USB metadata folders
+python3 -m ps4_manager --ip 192.168.2.179 clean-orphans
 
-# ps4-app2usb.bin über GoldHEN BinLoader (Port 9090) starten
-python3 -m ps4_manager --ip 192.168.2.164 trigger-payload
+# Send ps4-app2usb.bin via GoldHEN BinLoader (Port 9090)
+python3 -m ps4_manager --ip 192.168.2.179 trigger-payload
 ```
 
 ---
 
-## Funktionsweise: Opt-In (`MODE_MOVE`) vs. Opt-Out, Lock & USB-Reste
+## How It Works: Opt-In (`MODE_MOVE`) vs. Opt-Out, Lock & USB Leftovers
 
-* **Opt-In (`MODE_MOVE` aktiviert – Standard):**  
-  Die `app2usb.ini` arbeitet als **Positivliste (Whitelist)**. `app2usb` verschiebt **nur** die Titel auf USB, die in der `app2usb.ini` stehen (alle angehakten Checkboxen in der UI). Neu installierte Spiele bleiben automatisch auf der internen HDD, bis du sie explizit anhakst. Beim Speichern bleiben alle bereits auf USB liegenden, angehakten Spiele ebenfalls in der Liste erhalten.
-* **Opt-Out (`MODE_MOVE` deaktiviert / `//MODE_MOVE`):**  
-  Die `app2usb.ini` arbeitet als **Ausschlussliste (Blacklist)**. `app2usb` verschiebt **alle** Spiele auf USB – **außer** den Titeln, die in der `app2usb.ini` stehen (also alle *nicht* angehakten Spiele).
-* **Gegen Verschieben sperren (`🔒` Lock):**  
-  Gesperrte Spiele bleiben immer intern – ihre Checkbox ist deaktiviert und weder *Select All* noch die Größen-Regel (`Rule >= X GB`) können sie versehentlich für USB markieren.
-* **USB-Reste (`! USB Leftover`):**  
-  Leere Ordner oder unvollständige Metadaten-Ordner (ohne `.pkg`) auf `/mnt/usb0/PS4/`, z. B. durch frühere Abbrüche oder Rücktransfers. Diese können `app2usb` blockieren und lassen sich über den Cleanup-Button nach Bestätigung gefahrlos entfernen (löscht niemals `.pkg`-Dateien).
+* **Opt-In (`MODE_MOVE` enabled – default):**  
+  `app2usb.ini` acts as an **allowlist (whitelist)**. `app2usb` only moves titles listed in `app2usb.ini` (checked boxes in the UI). Newly installed games stay on Internal until you explicitly check them. Previously moved USB games remain checked so they stay in `app2usb.ini`.
+* **Opt-Out (`MODE_MOVE` disabled / `//MODE_MOVE`):**  
+  `app2usb.ini` acts as a **blocklist (ignore list)**. `app2usb` moves **all** games to USB **except** those listed in `app2usb.ini` (unchecked games).
+* **Lock to Internal (`🔒`):**  
+  Locked games always stay on Internal — their checkbox is disabled and neither *Select All* nor size rules (`Rule >= X GB`) can mark them for USB.
+* **USB Leftovers (`! USB Leftover`):**  
+  Empty or incomplete metadata-only folders (without `.pkg`) on `/mnt/usb0/PS4/` left over from aborted `app2usb` runs or previous move-backs. These can cause `app2usb` to skip games and can be safely removed via the cleanup button after confirmation (never deletes `.pkg` files).
 
 ---
 
-## Technische Hinweise (GoldHEN)
+## Technical Notes (GoldHEN)
 
-* **4-GB-`SIZE`-Bug in GoldHEN FTP:** Der FTP-Befehl `SIZE` läuft bei Dateien > 4 GB über (`uint32_t`). Dieses Tool nutzt deshalb für alle Größenprüfungen ausschließlich 64-Bit-`LIST`-Einträge.
-* **BinLoader (`Port 9090`):** Manche BinLoader schließen sich nach leeren Verbindungen oder Timeouts. Falls `Port 9090` ablehnt, auf der PS4 unter *GoldHEN → Server Settings → Enable BinLoader Server* aktivieren oder `ps4-app2usb.bin` über *Payload Guest* starten.
+* **4 GB `SIZE` Overflow in GoldHEN FTP:** GoldHEN's FTP `SIZE` command uses a 32-bit unsigned integer (`uint32_t`) and wraps at 4 GB. This tool uses 64-bit `LIST` parsing for all file size checks and verifications.
+* **BinLoader (`Port 9090`):** On some firmware/GoldHEN builds, raw `.bin` payloads sent via BinLoader may show *"Payload received"* without executing. If that happens, run `ps4-app2usb.bin` directly via **Payload Guest** on your PS4.
 
 ---
 
