@@ -197,6 +197,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .icon { width: 42px; height: 42px; border-radius: 6px; object-fit: cover; background: #21262d; display: block; }
   .toast { position: fixed; bottom: 18px; right: 18px; left: auto; max-width: 92vw; background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: none; z-index: 99; }
   .progress-box { display: none; border-left: 4px solid var(--accent); }
+  .m-loc { display: none; }
 
   @media (max-width: 768px) {
     header { padding: 12px; }
@@ -213,7 +214,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     td.c-ico { grid-area: ico; }
     td.c-title { grid-area: title; font-size: 0.95rem; }
     td.c-id { grid-area: meta; font-size: 0.8rem; color: var(--muted); }
-    td.c-loc { display: inline; }
+    td.c-loc { display: none; }
+    .m-loc { display: inline-block; }
     td.c-size { grid-area: size; text-align: right; font-weight: 700; font-size: 0.85rem; }
     td.c-pin { grid-area: lock; text-align: right; }
     .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
@@ -592,7 +594,7 @@ function render() {
         ${isPin ? `<span class="badge b-pin">${L.lockBadge}</span>` : ''}
         ${g.has_orphan_usb ? `<span class="badge b-orp" title="${L.orphanTip}">${L.orphanBadge}</span>` : ''}
       </td>
-      <td class="c-id"><code>${g.title_id}</code> <span class="muted">v${g.app_ver}</span> <span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
+      <td class="c-id"><code>${g.title_id}</code> <span class="muted">v${g.app_ver}</span> <span class="badge m-loc ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
       <td class="c-loc"><span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
       <td class="c-size">${g.app_gb.toFixed(2)} GB</td>
       <td class="c-pin"><button onclick="togglePin('${g.title_id}')" title="${isPin?L.lockTip:L.unlockTip}">${isPin?'🔒':'🔓'}</button></td>
