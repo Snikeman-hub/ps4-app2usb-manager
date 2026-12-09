@@ -1,0 +1,674 @@
+"""Local-network Web-GUI server (zero external dependencies) for PS4 App2USB Manager."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import threading
+import time
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+from .app2usb import App2USBIni, send_payload_binloader
+from .config import AppConfig, discover_ps4_ftp, save_config
+from .ftp_client import GameInfo, PS4FTPClient
+
+
+class AppState:
+    """Thread-safe shared state for the Web-GUI backend."""
+
+    def __init__(self, cfg: AppConfig):
+        self.cfg = cfg
+        self.lock = threading.Lock()
+        self.games: list[GameInfo] = []
+        self.ini: App2USBIni = App2USBIni.parse("")
+        self.last_scan: Optional[float] = None
+        self.last_error: str = ""
+        self.icon_cache: dict[str, bytes] = {}
+        self.icon_cache_dir = Path.home() / ".cache" / "ps4-app2usb" / "icons"
+        self.icon_sem = threading.Semaphore(2)
+        self.job: dict[str, Any] = {
+            "running": False,
+            "kind": "",
+            "message": "",
+            "current_id": "",
+            "current_part": "",
+            "done_count": 0,
+            "total_count": 0,
+            "pct": 0.0,
+            "mb_s": 0.0,
+            "error": "",
+        }
+
+    def scan(self) -> dict[str, Any]:
+        if not self.cfg.ps4_ip:
+            raise ValueError("Keine PS4-IP konfiguriert. Bitte IP eingeben oder LAN-Suche starten.")
+        with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
+            games = sorted(ftp.scan_games(include_patches_dlc=False), key=lambda g: g.app_size, reverse=True)
+            try:
+                ini_raw = ftp.read_bytes(self.cfg.ini_path).decode("utf-8", errors="replace")
+                ini = App2USBIni.parse(ini_raw)
+            except Exception:
+                ini = App2USBIni.parse("")
+        with self.lock:
+            self.games = games
+            self.ini = ini
+            self.last_scan = time.time()
+            self.last_error = ""
+        return self.snapshot()
+
+    def get_icon(self, title_id: str) -> Optional[bytes]:
+        """Return icon0.png from memory/disk cache, or fetch via FTP (throttled to 2 concurrent)."""
+        if title_id in self.icon_cache:
+            return self.icon_cache[title_id]
+        disk_path = self.icon_cache_dir / f"{title_id}.png"
+        if disk_path.exists():
+            data = disk_path.read_bytes()
+            self.icon_cache[title_id] = data
+            return data
+        if not self.cfg.ps4_ip:
+            return None
+        with self.icon_sem:
+            if title_id in self.icon_cache:
+                return self.icon_cache[title_id]
+            try:
+                with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
+                    data = ftp.fetch_icon(title_id)
+                if data:
+                    self.icon_cache[title_id] = data
+                    self.icon_cache_dir.mkdir(parents=True, exist_ok=True)
+                    disk_path.write_bytes(data)
+                return data
+            except Exception:
+                return None
+
+    def snapshot(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "config": {
+                    "ps4_ip": self.cfg.ps4_ip,
+                    "ftp_port": self.cfg.ftp_port,
+                    "binloader_port": self.cfg.binloader_port,
+                    "usb_mount": self.cfg.usb_mount,
+                    "pinned_ids": self.cfg.pinned_ids,
+                    "show_homebrew": self.cfg.show_homebrew,
+                },
+                "ini": {
+                    "mode_move": self.ini.mode_move,
+                    "title_ids": self.ini.title_ids,
+                },
+                "games": [g.to_dict() for g in self.games],
+                "last_scan": self.last_scan,
+                "last_error": self.last_error,
+                "job": dict(self.job),
+            }
+
+    def start_move_back(self, title_ids: list[str]) -> None:
+        with self.lock:
+            if self.job["running"]:
+                raise RuntimeError("Es laeuft bereits ein Hintergrund-Job.")
+            self.job = {
+                "running": True,
+                "kind": "move_back",
+                "message": f"Starte Ruecktransfer fuer {len(title_ids)} Spiele...",
+                "current_id": "",
+                "current_part": "",
+                "done_count": 0,
+                "total_count": len(title_ids),
+                "pct": 0.0,
+                "mb_s": 0.0,
+                "error": "",
+            }
+
+        def _worker() -> None:
+            try:
+                with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
+                    for idx, tid in enumerate(title_ids, 1):
+                        with self.lock:
+                            self.job["current_id"] = tid
+                            self.job["message"] = f"[{idx}/{len(title_ids)}] Hole {tid} auf Intern..."
+
+                        def _prog(part: str, done: int, tot: int, mbs: float) -> None:
+                            with self.lock:
+                                self.job["current_part"] = part
+                                self.job["pct"] = round((done / tot * 100.0) if tot else 0.0, 1)
+                                self.job["mb_s"] = round(mbs, 1)
+
+                        ftp.move_game_to_internal(tid, progress_cb=_prog)
+                        with self.lock:
+                            self.job["done_count"] = idx
+                self.scan()
+                with self.lock:
+                    self.job["running"] = False
+                    self.job["message"] = f"Fertig! {len(title_ids)} Spiele auf Intern verschoben."
+            except Exception as exc:
+                with self.lock:
+                    self.job["running"] = False
+                    self.job["error"] = str(exc)
+                    self.job["message"] = f"Fehler: {exc}"
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+
+HTML_PAGE = r"""<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PS4 App2USB Manager</title>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #e6edf3;
+    --muted: #8b949e; --accent: #2f81f7; --green: #2ea043; --amber: #d29922; --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 20px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { margin: 0; font-size: 1.2rem; display: flex; align-items: center; gap: 8px; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  input, select, button { background: #0d1117; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 11px; font-size: 0.9rem; }
+  button { cursor: pointer; font-weight: 600; transition: 0.15s; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.success { background: var(--green); border-color: var(--green); color: #fff; }
+  button.warn { background: #9e6a03; border-color: var(--amber); color: #fff; }
+  button.danger { background: #b62324; border-color: var(--red); color: #fff; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+  .muted { color: var(--muted); font-size: 0.85rem; }
+  .bar-bg { height: 10px; background: #21262d; border-radius: 99px; overflow: hidden; margin-top: 8px; display: flex; }
+  .bar-int { background: var(--accent); height: 100%; }
+  .bar-usb { background: var(--green); height: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+  tr:hover { background: rgba(255,255,255,0.03); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 700; }
+  .b-int { background: rgba(47,129,247,0.2); color: #79c0ff; }
+  .b-usb { background: rgba(46,160,67,0.2); color: #7ee787; }
+  .b-pin { background: rgba(210,153,34,0.2); color: #e3b341; }
+  .b-orp { background: rgba(248,81,73,0.2); color: #ffa198; }
+  .icon { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; background: #21262d; }
+  .toast { position: fixed; bottom: 18px; right: 18px; background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: none; z-index: 99; }
+  .progress-box { display: none; border-left: 4px solid var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 PS4 App2USB Manager</h1>
+  <div class="row">
+    <input id="ps4Ip" placeholder="PS4 IP (z. B. 192.168.2.164)" style="width:165px">
+    <input id="ftpPort" type="number" value="2121" style="width:78px" title="FTP Port">
+    <input id="binPort" type="number" value="9090" style="width:78px" title="BinLoader Port">
+    <select id="usbMount"><option value="usb0">usb0</option><option value="usb1">usb1</option></select>
+    <button onclick="discover()">🔍 LAN suchen</button>
+    <button class="primary" onclick="scanPs4()">🔄 PS4 auslesen</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="card">
+      <div class="muted">Intern (INT)</div>
+      <div class="stat-val" id="statInt">–</div>
+    </div>
+    <div class="card">
+      <div class="muted">Extern (USB)</div>
+      <div class="stat-val" id="statUsb">–</div>
+    </div>
+    <div class="card">
+      <div class="muted">Auswahl-Vorschau (Dry-Run)</div>
+      <div class="stat-val" id="statPlan" style="font-size:1.05rem">–</div>
+      <div class="bar-bg"><div class="bar-int" id="barInt"></div><div class="bar-usb" id="barUsb"></div></div>
+    </div>
+  </div>
+
+  <div class="card progress-box" id="jobBox">
+    <div class="row" style="justify-content:space-between">
+      <strong id="jobMsg">Läuft...</strong>
+      <span id="jobStats" class="muted"></span>
+    </div>
+    <div class="bar-bg" style="margin-top:8px"><div class="bar-usb" id="jobBar" style="width:0%"></div></div>
+  </div>
+
+  <div class="card row" style="justify-content:space-between">
+    <div class="row">
+      <input id="search" placeholder="Spiel oder CUSA suchen..." oninput="render()" style="width:220px">
+      <select id="filterLoc" onchange="render()">
+        <option value="ALL">Alle Orte</option>
+        <option value="INT">Nur Intern (INT)</option>
+        <option value="USB">Nur Extern (USB)</option>
+        <option value="ORPHAN">Nur verwaiste USB-Ordner (!)</option>
+      </select>
+      <label class="row muted" style="gap:5px"><input type="checkbox" id="showHb" onchange="toggleHb()"> Homebrew</label>
+    </div>
+    <div class="row">
+      <span class="muted">Regel ≥</span>
+      <input id="ruleGb" type="number" value="10" style="width:64px">
+      <span class="muted">GB → USB</span>
+      <button onclick="applySizeRule()">Anwenden</button>
+      <label class="row muted" style="gap:5px"><input type="checkbox" id="modeMove" checked> Opt-In (MODE_MOVE)</label>
+    </div>
+  </div>
+
+  <div class="card row" style="justify-content:space-between">
+    <div class="row">
+      <button class="primary" onclick="saveIni()">💾 app2usb.ini speichern</button>
+      <button class="warn" onclick="triggerPayload()">🚀 Payload starten (Port 9090)</button>
+      <button class="success" onclick="moveBack()">⬅️ USB → Intern zurückholen</button>
+    </div>
+    <button class="danger" id="btnOrphan" onclick="cleanOrphans()" style="display:none">🧹 Verwaiste USB-Ordner bereinigen</button>
+  </div>
+
+  <div class="card" style="overflow-x:auto; padding:0">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:42px"><input type="checkbox" id="chkAll" onclick="toggleAllVisible(this.checked)" title="Alle sichtbaren USB an/abwählen"></th>
+          <th style="width:52px">Icon</th>
+          <th onclick="sortBy('title')">Titel</th>
+          <th onclick="sortBy('title_id')">Title ID</th>
+          <th onclick="sortBy('location')">Ort</th>
+          <th onclick="sortBy('app_size')">Größe</th>
+          <th>Pin</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let state = { config: {}, ini: { mode_move: true, title_ids: [] }, games: [], job: {} };
+let desiredUsb = new Set();
+let sortKey = 'app_size', sortAsc = false;
+let pollTimer = null;
+
+function toast(msg, isErr=false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.background = isErr ? '#b62324' : '#1f6feb';
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 4500);
+}
+
+async function api(url, method='GET', body=null) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body !== null) opts.body = JSON.stringify(body);
+  const res = await fetch(url, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request fehlgeschlagen');
+  return data;
+}
+
+function loadStateIntoUI(data) {
+  state = data;
+  document.getElementById('ps4Ip').value = state.config.ps4_ip || '';
+  document.getElementById('ftpPort').value = state.config.ftp_port || 2121;
+  document.getElementById('binPort').value = state.config.binloader_port || 9090;
+  document.getElementById('usbMount').value = state.config.usb_mount || 'usb0';
+  document.getElementById('showHb').checked = !!state.config.show_homebrew;
+  document.getElementById('modeMove').checked = !!state.ini.mode_move;
+
+  const pinned = new Set(state.config.pinned_ids || []);
+  desiredUsb = new Set();
+  for (const g of state.games) {
+    if (g.is_homebrew) continue;
+    if ((g.location === 'USB' || state.ini.title_ids.includes(g.title_id)) && !pinned.has(g.title_id)) {
+      desiredUsb.add(g.title_id);
+    }
+  }
+  updateJobUI(state.job);
+  render();
+}
+
+function updateJobUI(job) {
+  const box = document.getElementById('jobBox');
+  if (!job || (!job.running && !job.message)) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  document.getElementById('jobMsg').textContent = job.message || '';
+  document.getElementById('jobStats').textContent = job.running ? `${job.current_part} · ${job.pct}% · ${job.mb_s} MB/s` : '';
+  document.getElementById('jobBar').style.width = `${job.pct || 0}%`;
+  if (job.running && !pollTimer) {
+    pollTimer = setInterval(async () => {
+      const s = await api('/api/state');
+      updateJobUI(s.job);
+      if (!s.job.running) { clearInterval(pollTimer); pollTimer = null; loadStateIntoUI(s); }
+    }, 1500);
+  }
+}
+
+async function init() {
+  const data = await api('/api/state');
+  loadStateIntoUI(data);
+  if (data.config.ps4_ip && data.games.length === 0) {
+    scanPs4();
+  }
+}
+
+async function saveCfg() {
+  await api('/api/config', 'POST', {
+    ps4_ip: document.getElementById('ps4Ip').value.trim(),
+    ftp_port: parseInt(document.getElementById('ftpPort').value, 10),
+    binloader_port: parseInt(document.getElementById('binPort').value, 10),
+    usb_mount: document.getElementById('usbMount').value,
+    pinned_ids: state.config.pinned_ids || [],
+    show_homebrew: document.getElementById('showHb').checked,
+  });
+}
+
+async function discover() {
+  try {
+    toast('Suche PS4 im LAN...');
+    const res = await api('/api/discover', 'POST', { ftp_port: parseInt(document.getElementById('ftpPort').value, 10) });
+    if (res.found.length === 0) return toast('Keine PS4 gefunden. Bitte IP manuell eingeben.', true);
+    document.getElementById('ps4Ip').value = res.found[0].ip;
+    toast(`Gefunden: ${res.found[0].ip} (${res.found[0].banner})`);
+    await saveCfg();
+    await scanPs4();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function scanPs4() {
+  try {
+    await saveCfg();
+    toast('Lese Spieleliste von PS4...');
+    const data = await api('/api/scan', 'POST');
+    loadStateIntoUI(data);
+    toast(`${data.games.length} Titel eingelesen.`);
+  } catch (e) { toast(e.message, true); }
+}
+
+function toggleHb() { saveCfg().then(render); }
+
+function applySizeRule() {
+  const minGb = parseFloat(document.getElementById('ruleGb').value) || 10;
+  const pinned = new Set(state.config.pinned_ids || []);
+  desiredUsb.clear();
+  for (const g of state.games) {
+    if (!g.is_homebrew && g.app_gb >= minGb && !pinned.has(g.title_id)) desiredUsb.add(g.title_id);
+  }
+  render();
+  toast(`Regel >= ${minGb} GB angewendet.`);
+}
+
+function togglePin(tid) {
+  const pinned = new Set(state.config.pinned_ids || []);
+  if (pinned.has(tid)) pinned.delete(tid);
+  else { pinned.add(tid); desiredUsb.delete(tid); }
+  state.config.pinned_ids = Array.from(pinned).sort();
+  saveCfg();
+  render();
+}
+
+function toggleDesired(tid, checked) {
+  const pinned = new Set(state.config.pinned_ids || []);
+  if (pinned.has(tid)) return;
+  if (checked) desiredUsb.add(tid); else desiredUsb.delete(tid);
+  render();
+}
+
+function getVisibleGames() {
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  const loc = document.getElementById('filterLoc').value;
+  const showHb = document.getElementById('showHb').checked;
+  return state.games.filter(g => {
+    if (g.is_homebrew && !showHb) return false;
+    if (loc === 'INT' && g.location !== 'INT') return false;
+    if (loc === 'USB' && g.location !== 'USB') return false;
+    if (loc === 'ORPHAN' && !g.has_orphan_usb) return false;
+    if (q && !g.title.toLowerCase().includes(q) && !g.title_id.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => {
+    const va = a[sortKey], vb = b[sortKey];
+    if (va < vb) return sortAsc ? -1 : 1;
+    if (va > vb) return sortAsc ? 1 : -1;
+    return 0;
+  });
+}
+
+function toggleAllVisible(checked) {
+  const pinned = new Set(state.config.pinned_ids || []);
+  for (const g of getVisibleGames()) {
+    if (g.is_homebrew || pinned.has(g.title_id)) continue;
+    if (checked) desiredUsb.add(g.title_id); else desiredUsb.delete(g.title_id);
+  }
+  render();
+}
+
+function sortBy(k) {
+  if (sortKey === k) sortAsc = !sortAsc; else { sortKey = k; sortAsc = false; }
+  render();
+}
+
+function render() {
+  const pinned = new Set(state.config.pinned_ids || []);
+  let intC=0, intB=0, usbC=0, usbB=0, toUsbC=0, toUsbB=0, toIntC=0, toIntB=0;
+  const orphans = [];
+  for (const g of state.games) {
+    if (g.has_orphan_usb) orphans.push(g.title_id);
+    if (g.is_homebrew) continue;
+    if (g.location === 'INT') { intC++; intB += g.app_size; } else { usbC++; usbB += g.app_size; }
+    const want = desiredUsb.has(g.title_id);
+    if (want && g.location === 'INT') { toUsbC++; toUsbB += g.app_size; }
+    if (!want && g.location === 'USB') { toIntC++; toIntB += g.app_size; }
+  }
+  const gb = b => (b / (1024**3)).toFixed(2);
+  document.getElementById('statInt').textContent = `${intC} Spiele (${gb(intB)} GB)`;
+  document.getElementById('statUsb').textContent = `${usbC} Spiele (${gb(usbB)} GB)`;
+  document.getElementById('statPlan').textContent = `→ USB: ${toUsbC} (${gb(toUsbB)} GB) | → INT: ${toIntC} (${gb(toIntB)} GB)`;
+  const tot = intB + usbB || 1;
+  document.getElementById('barInt').style.width = `${(intB/tot*100).toFixed(1)}%`;
+  document.getElementById('barUsb').style.width = `${(usbB/tot*100).toFixed(1)}%`;
+
+  const btnOrp = document.getElementById('btnOrphan');
+  btnOrp.style.display = orphans.length ? 'inline-block' : 'none';
+  btnOrp.textContent = `🧹 ${orphans.length} verwaiste USB-Ordner bereinigen`;
+
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = '';
+  for (const g of getVisibleGames()) {
+    const isPin = pinned.has(g.title_id);
+    const want = desiredUsb.has(g.title_id);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input type="checkbox" ${want?'checked':''} ${isPin||g.is_homebrew?'disabled':''} onchange="toggleDesired('${g.title_id}', this.checked)"></td>
+      <td><img class="icon" loading="lazy" src="/api/icon/${g.title_id}" onerror="this.style.visibility='hidden'"></td>
+      <td>
+        <strong>${g.title}</strong>
+        ${isPin ? '<span class="badge b-pin">PIN</span>' : ''}
+        ${g.has_orphan_usb ? '<span class="badge b-orp" title="Leerer/unvollstaendiger USB-Ordner blockiert app2usb">! USB-Rest</span>' : ''}
+      </td>
+      <td><code>${g.title_id}</code> <span class="muted">v${g.app_ver}</span></td>
+      <td><span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
+      <td>${g.app_gb.toFixed(2)} GB</td>
+      <td><button onclick="togglePin('${g.title_id}')" title="Immer Intern">${isPin?'📌':'📍'}</button></td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+async function saveIni() {
+  try {
+    const modeMove = document.getElementById('modeMove').checked;
+    const res = await api('/api/apply-ini', 'POST', {
+      mode_move: modeMove,
+      desired_usb_ids: Array.from(desiredUsb),
+    });
+    toast(`app2usb.ini gespeichert (${res.count} Eintraege).`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function triggerPayload() {
+  try {
+    await saveIni();
+    const res = await api('/api/trigger-payload', 'POST');
+    toast(`Payload (${res.bytes} Bytes) an BinLoader gesendet!`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function moveBack() {
+  const toMove = state.games.filter(g => !g.is_homebrew && g.location === 'USB' && !desiredUsb.has(g.title_id)).map(g => g.title_id);
+  if (toMove.length === 0) return toast('Keine USB-Spiele zum Zurueckholen abgewählt.', true);
+  if (!confirm(`${toMove.length} Spiele jetzt per FTP von USB zurück auf Intern verschieben?`)) return;
+  try {
+    await saveIni();
+    const res = await api('/api/move-back', 'POST', { title_ids: toMove });
+    updateJobUI(res.job);
+    toast('Rücktransfer gestartet!');
+  } catch (e) { toast(e.message, true); }
+}
+
+async function cleanOrphans() {
+  const orphans = state.games.filter(g => g.has_orphan_usb).map(g => g.title_id);
+  if (!orphans.length) return;
+  if (!confirm(`Verwaiste USB-Metadaten-Ordner für ${orphans.join(', ')} loeschen?`)) return;
+  try {
+    const res = await api('/api/clean-orphans', 'POST', { title_ids: orphans });
+    toast(`${res.removed.length} Eintraege bereinigt.`);
+    await scanPs4();
+  } catch (e) { toast(e.message, true); }
+}
+
+init();
+</script>
+</body>
+</html>
+"""
+
+
+def make_handler(state: AppState):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:
+            return
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0:
+                return {}
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path == "/":
+                raw = HTML_PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if parsed.path == "/api/state":
+                self._send_json(200, state.snapshot())
+                return
+            if parsed.path.startswith("/api/icon/"):
+                tid = parsed.path.split("/")[-1].strip()
+                icon = state.get_icon(tid)
+                if icon:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(icon)))
+                    self.send_header("Cache-Control", "max-age=86400")
+                    self.end_headers()
+                    self.wfile.write(icon)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            try:
+                body = self._read_json()
+                if parsed.path == "/api/config":
+                    state.cfg.ps4_ip = str(body.get("ps4_ip", state.cfg.ps4_ip))
+                    state.cfg.ftp_port = int(body.get("ftp_port", state.cfg.ftp_port))
+                    state.cfg.binloader_port = int(body.get("binloader_port", state.cfg.binloader_port))
+                    state.cfg.usb_mount = str(body.get("usb_mount", state.cfg.usb_mount))
+                    state.cfg.pinned_ids = sorted(set(str(x) for x in body.get("pinned_ids", state.cfg.pinned_ids)))
+                    state.cfg.show_homebrew = bool(body.get("show_homebrew", state.cfg.show_homebrew))
+                    save_config(state.cfg)
+                    self._send_json(200, {"ok": True})
+                    return
+
+                if parsed.path == "/api/discover":
+                    port = int(body.get("ftp_port", state.cfg.ftp_port))
+                    found = [{"ip": ip, "banner": banner} for ip, banner in discover_ps4_ftp(port=port)]
+                    self._send_json(200, {"found": found})
+                    return
+
+                if parsed.path == "/api/scan":
+                    self._send_json(200, state.scan())
+                    return
+
+                if parsed.path == "/api/apply-ini":
+                    mode_move = bool(body.get("mode_move", True))
+                    desired_usb = set(str(x) for x in body.get("desired_usb_ids", []))
+                    state.ini.set_mode_move(mode_move)
+                    if mode_move:
+                        state.ini.title_ids = sorted(desired_usb)
+                    else:
+                        state.ini.title_ids = sorted(
+                            g.title_id for g in state.games if not g.is_homebrew and g.title_id not in desired_usb
+                        )
+                    rendered = state.ini.render().encode("utf-8")
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, usb_mount=state.cfg.usb_mount) as ftp:
+                        ftp.write_bytes(state.cfg.ini_path, rendered)
+                        verify = ftp.read_bytes(state.cfg.ini_path)
+                        if verify != rendered:
+                            raise RuntimeError("app2usb.ini Verifizierung fehlgeschlagen!")
+                    self._send_json(200, {"ok": True, "count": len(state.ini.title_ids)})
+                    return
+
+                if parsed.path == "/api/trigger-payload":
+                    sent = send_payload_binloader(state.cfg.ps4_ip, state.cfg.binloader_port, state.cfg.ftp_port)
+                    self._send_json(200, {"ok": True, "bytes": sent})
+                    return
+
+                if parsed.path == "/api/move-back":
+                    tids = [str(x) for x in body.get("title_ids", [])]
+                    state.start_move_back(tids)
+                    self._send_json(200, {"ok": True, "job": state.snapshot()["job"]})
+                    return
+
+                if parsed.path == "/api/clean-orphans":
+                    tids = [str(x) for x in body.get("title_ids", [])]
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, usb_mount=state.cfg.usb_mount) as ftp:
+                        removed = ftp.clean_orphan_usb_folders(tids)
+                    self._send_json(200, {"ok": True, "removed": removed})
+                    return
+
+                self._send_json(404, {"error": "Unknown endpoint"})
+            except Exception as exc:
+                self._send_json(400, {"error": str(exc)})
+
+    return Handler
+
+
+def run_web_gui(cfg: AppConfig, bind_host: str = "0.0.0.0", port: int = 8765) -> None:
+    """Start the local-network Web-GUI HTTP server."""
+    state = AppState(cfg)
+    server = ThreadingHTTPServer((bind_host, port), make_handler(state))
+    print(f"PS4 App2USB Web-GUI laeuft auf http://{bind_host}:{port} (Strg+C zum Beenden)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nBeendet.")
+    finally:
+        server.server_close()

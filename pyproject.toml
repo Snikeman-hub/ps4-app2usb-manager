@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ps4-app2usb-manager"
+version = "0.1.0"
+description = "Web-GUI, Headless TUI & CLI for managing PS4 games between Internal HDD and USB via GoldHEN FTP & App2USB"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+ps4-app2usb = "ps4_manager.cli:main"
