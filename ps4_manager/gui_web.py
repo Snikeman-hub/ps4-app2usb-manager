@@ -274,6 +274,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <option value="ORPHAN" id="optOrphan">USB Leftovers only (!)</option>
       </select>
       <label class="row muted" style="gap:5px"><input type="checkbox" id="showHb" onchange="toggleHb()"> <span id="lblHb">Homebrew</span></label>
+      <button id="btnSelAll" onclick="toggleAllVisible(true)">☑ Select All</button>
+      <button id="btnDeselAll" onclick="toggleAllVisible(false)">☐ Deselect All</button>
     </div>
     <div class="row">
       <span class="muted" id="lblRule">Rule ≥</span>
@@ -328,6 +330,7 @@ const I18N = {
     discover: '🔍 Find PS4', scan: '🔄 Scan PS4', lblInt: 'Internal (INT)', lblUsb: 'External (USB)',
     lblPlan: 'Selection Preview (Dry-Run)', searchPh: 'Search title or CUSA...',
     optAll: 'All locations', optInt: 'Internal only (INT)', optUsb: 'External only (USB)', optOrphan: 'USB Leftovers only (!)',
+    selAll: '☑ Select All', deselAll: '☐ Deselect All',
     lblRule: 'Rule ≥', applyRule: 'Apply', lblModeMove: 'Opt-In (MODE_MOVE)',
     saveIni: '💾 Save app2usb.ini', triggerPayload: '🚀 Run Payload (Port 9090)', moveBack: '⬅️ Move USB → Internal',
     thIcon: 'Icon', thTitle: 'Title', thId: 'Title ID', thLoc: 'Location', thSize: 'Size', thLock: 'Lock',
@@ -349,6 +352,7 @@ const I18N = {
     discover: '🔍 LAN suchen', scan: '🔄 PS4 auslesen', lblInt: 'Intern (INT)', lblUsb: 'Extern (USB)',
     lblPlan: 'Auswahl-Vorschau (Dry-Run)', searchPh: 'Spiel oder CUSA suchen...',
     optAll: 'Alle Orte', optInt: 'Nur Intern (INT)', optUsb: 'Nur Extern (USB)', optOrphan: 'Nur USB-Reste (!)',
+    selAll: '☑ Alle wählen', deselAll: '☐ Alle abwählen',
     lblRule: 'Regel ≥', applyRule: 'Anwenden', lblModeMove: 'Opt-In (MODE_MOVE)',
     saveIni: '💾 app2usb.ini speichern', triggerPayload: '🚀 Payload starten (Port 9090)', moveBack: '⬅️ USB → Intern zurückholen',
     thIcon: 'Icon', thTitle: 'Titel', thId: 'Title ID', thLoc: 'Ort', thSize: 'Größe', thLock: 'Sperre',
@@ -385,6 +389,8 @@ function applyLang() {
   document.getElementById('optInt').textContent = L.optInt;
   document.getElementById('optUsb').textContent = L.optUsb;
   document.getElementById('optOrphan').textContent = L.optOrphan;
+  document.getElementById('btnSelAll').textContent = L.selAll;
+  document.getElementById('btnDeselAll').textContent = L.deselAll;
   document.getElementById('lblRule').textContent = L.lblRule;
   document.getElementById('btnApplyRule').textContent = L.applyRule;
   document.getElementById('lblModeMove').textContent = L.lblModeMove;
