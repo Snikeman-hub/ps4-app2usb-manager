@@ -420,4 +420,10 @@ class PS4FTPClient:
         except Exception:
             pass
 
+        # Clean up now-empty metadata folders on USB (refuses if any .pkg remains)
+        try:
+            self.clean_orphan_usb_folders([title_id])
+        except Exception:
+            pass
+
         return moved_bytes

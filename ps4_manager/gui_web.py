@@ -197,6 +197,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .icon { width: 42px; height: 42px; border-radius: 6px; object-fit: cover; background: #21262d; display: block; }
   .toast { position: fixed; bottom: 18px; right: 18px; left: auto; max-width: 92vw; background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: none; z-index: 99; }
   .progress-box { display: none; border-left: 4px solid var(--accent); }
+  .orphan-box { display: none; border-left: 4px solid var(--red); background: rgba(248,81,73,0.08); }
   .m-loc { display: none; }
 
   @media (max-width: 768px) {
@@ -289,7 +290,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <button id="btnPayload" class="warn" onclick="triggerPayload()">🚀 Run Payload (Port 9090)</button>
       <button id="btnMoveBack" class="success" onclick="moveBack()">⬅️ Move USB → Internal</button>
     </div>
-    <button class="danger" id="btnOrphan" onclick="cleanOrphans()" style="display:none">🧹 Clean USB leftovers</button>
+  </div>
+
+  <div class="card orphan-box" id="orphanBox">
+    <div class="row" style="justify-content:space-between; align-items:flex-start">
+      <div style="flex:1 1 320px">
+        <strong id="orphanTitle">⚠️ USB Leftovers detected</strong>
+        <div class="muted" id="orphanDesc" style="margin-top:4px"></div>
+      </div>
+      <button class="danger" id="btnOrphan" onclick="cleanOrphans()">🧹 Clean USB leftovers</button>
+    </div>
   </div>
 
   <div class="card" style="overflow-x:auto; padding:0">
@@ -328,7 +338,9 @@ const I18N = {
     noneToMove: 'No USB games unchecked for moving back.',
     confirmMove: n => `Move ${n} games from USB back to Internal via FTP?`,
     moveStarted: 'Move-back started!', orphanBtn: n => `🧹 Clean ${n} USB leftover folder(s)`,
-    confirmOrphan: ids => `Delete incomplete metadata-only USB folders for ${ids}?`,
+    orphanTitle: n => `⚠️ ${n} USB leftover folder(s) detected`,
+    orphanDesc: 'Empty folders or incomplete metadata (without .pkg) on USB from aborted App2USB runs or previous move-backs. These can cause App2USB to skip games. Cleanup safely deletes only empty folders & metadata (never .pkg files).',
+    confirmOrphan: (n, ids) => `Do you really want to delete the ${n} incomplete/empty USB leftover folder(s)?\n\nSafety check: Only empty folders & metadata (no .pkg game files) will be removed.\n\nAffected IDs:\n${ids}`,
     orphanCleaned: n => `${n} leftover entries cleaned.`,
     lockBadge: 'LOCKED', lockTip: 'Locked to Internal (click to unlock)', unlockTip: 'Lock to Internal (prevent moving)',
     orphanBadge: '! USB Leftover', orphanTip: 'Incomplete USB folder without .pkg (can block app2usb)'
@@ -346,8 +358,10 @@ const I18N = {
     iniSaved: n => `app2usb.ini gespeichert (${n} Einträge).`, payloadSent: b => `Payload (${b} Bytes) an BinLoader gesendet!`,
     noneToMove: 'Keine USB-Spiele zum Zurückholen abgewählt.',
     confirmMove: n => `${n} Spiele jetzt per FTP von USB zurück auf Intern verschieben?`,
-    moveStarted: 'Rücktransfer gestartet!', orphanBtn: n => `🧹 ${n} verwaiste USB-Ordner bereinigen`,
-    confirmOrphan: ids => `Unvollständige USB-Metadaten-Ordner (ohne .pkg) für ${ids} löschen?`,
+    moveStarted: 'Rücktransfer gestartet!', orphanBtn: n => `🧹 ${n} USB-Reste bereinigen`,
+    orphanTitle: n => `⚠️ ${n} verwaiste USB-Ordner erkannt`,
+    orphanDesc: 'Leere Ordner oder unvollständige Metadaten (ohne .pkg) auf USB durch frühere App2USB-Abbrüche oder Rücktransfers. Diese können App2USB blockieren. Das Cleanup löscht sicher nur leere Ordner & Metadaten (niemals .pkg-Dateien).',
+    confirmOrphan: (n, ids) => `Möchtest du diese ${n} unvollständigen/leeren USB-Ordner wirklich löschen?\n\nSicherheitscheck: Es werden nur leere Ordner & Metadaten entfernt (keine .pkg-Spieldateien).\n\nBetroffene IDs:\n${ids}`,
     orphanCleaned: n => `${n} Einträge bereinigt.`,
     lockBadge: 'GESPERRT', lockTip: 'Auf Intern gesperrt (Klick zum Entsperren)', unlockTip: 'Auf Intern sperren (Schutz vor Verschieben)',
     orphanBadge: '! USB-Rest', orphanTip: 'Unvollständiger USB-Ordner ohne .pkg (kann app2usb blockieren)'
@@ -576,9 +590,13 @@ function render() {
   document.getElementById('barInt').style.width = `${(intB/tot*100).toFixed(1)}%`;
   document.getElementById('barUsb').style.width = `${(usbB/tot*100).toFixed(1)}%`;
 
-  const btnOrp = document.getElementById('btnOrphan');
-  btnOrp.style.display = orphans.length ? 'inline-block' : 'none';
-  btnOrp.textContent = L.orphanBtn(orphans.length);
+  const orphanBox = document.getElementById('orphanBox');
+  orphanBox.style.display = orphans.length ? 'block' : 'none';
+  if (orphans.length) {
+    document.getElementById('orphanTitle').textContent = L.orphanTitle(orphans.length);
+    document.getElementById('orphanDesc').textContent = L.orphanDesc;
+    document.getElementById('btnOrphan').textContent = L.orphanBtn(orphans.length);
+  }
 
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
@@ -637,7 +655,7 @@ async function moveBack() {
 async function cleanOrphans() {
   const orphans = state.games.filter(g => g.has_orphan_usb).map(g => g.title_id);
   if (!orphans.length) return;
-  if (!confirm(t().confirmOrphan(orphans.join(', ')))) return;
+  if (!confirm(t().confirmOrphan(orphans.length, orphans.join(', ')))) return;
   try {
     const res = await api('/api/clean-orphans', 'POST', { title_ids: orphans });
     toast(t().orphanCleaned(res.removed.length));
