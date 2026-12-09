@@ -1,0 +1,9 @@
+services:
+  ps4-app2usb:
+    build: .
+    container_name: ps4-app2usb-manager
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data/config:/root/.config/ps4-app2usb
+      - ./data/cache:/root/.cache/ps4-app2usb

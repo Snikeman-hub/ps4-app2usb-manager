@@ -40,6 +40,25 @@ Optional als Paket installierbar (`pip install -e .`), danach steht direkt `ps4-
 
 ---
 
+## Docker / Docker Compose (Empfohlen für Homelab / Server)
+
+Mit `network_mode: host` funktionieren Web-GUI (`Port 8765`), FTP-Transfers und das LAN Auto-Discovery direkt im Heimnetz:
+
+```bash
+docker compose up -d --build
+```
+
+Danach ist die Web-GUI unter `http://<Server-IP>:8765` erreichbar.  
+Die Headless-TUI lässt sich bei Bedarf direkt im laufenden Container öffnen:
+
+```bash
+docker exec -it ps4-app2usb-manager python3 -m ps4_manager tui
+```
+
+Config und gecachte Icons liegen persistent unter `./data/config` und `./data/cache`.
+
+---
+
 ## CLI-Befehle
 
 ```bash
