@@ -83,6 +83,19 @@ python3 -m ps4_manager --ip 192.168.2.164 trigger-payload
 
 ---
 
+## Funktionsweise: Opt-In (`MODE_MOVE`) vs. Opt-Out, Lock & USB-Reste
+
+* **Opt-In (`MODE_MOVE` aktiviert – Standard):**  
+  Die `app2usb.ini` arbeitet als **Positivliste (Whitelist)**. `app2usb` verschiebt **nur** die Titel auf USB, die in der `app2usb.ini` stehen (alle angehakten Checkboxen in der UI). Neu installierte Spiele bleiben automatisch auf der internen HDD, bis du sie explizit anhakst. Beim Speichern bleiben alle bereits auf USB liegenden, angehakten Spiele ebenfalls in der Liste erhalten.
+* **Opt-Out (`MODE_MOVE` deaktiviert / `//MODE_MOVE`):**  
+  Die `app2usb.ini` arbeitet als **Ausschlussliste (Blacklist)**. `app2usb` verschiebt **alle** Spiele auf USB – **außer** den Titeln, die in der `app2usb.ini` stehen (also alle *nicht* angehakten Spiele).
+* **Gegen Verschieben sperren (`🔒` Lock):**  
+  Gesperrte Spiele bleiben immer intern – ihre Checkbox ist deaktiviert und weder *Select All* noch die Größen-Regel (`Rule >= X GB`) können sie versehentlich für USB markieren.
+* **USB-Reste (`! USB Leftover`):**  
+  Leere Ordner oder unvollständige Metadaten-Ordner (ohne `.pkg`) auf `/mnt/usb0/PS4/`, z. B. durch frühere Abbrüche oder Rücktransfers. Diese können `app2usb` blockieren und lassen sich über den Cleanup-Button nach Bestätigung gefahrlos entfernen (löscht niemals `.pkg`-Dateien).
+
+---
+
 ## Technische Hinweise (GoldHEN)
 
 * **4-GB-`SIZE`-Bug in GoldHEN FTP:** Der FTP-Befehl `SIZE` läuft bei Dateien > 4 GB über (`uint32_t`). Dieses Tool nutzt deshalb für alle Größenprüfungen ausschließlich 64-Bit-`LIST`-Einträge.
