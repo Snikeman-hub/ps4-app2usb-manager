@@ -12,3 +12,6 @@ dependencies = []
 
 [project.scripts]
 ps4-app2usb = "ps4_manager.cli:main"
+
+[tool.setuptools.package-data]
+ps4_manager = ["payloads/*.bin"]

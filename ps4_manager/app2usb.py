@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 import re
 import socket
 from typing import Optional
@@ -136,6 +137,12 @@ def build_migration_plan(games: list[GameInfo], desired_usb_ids: set[str]) -> Mi
     )
 
 
+def get_bundled_payload() -> bytes:
+    """Return the bundled ps4-app2usb.bin payload bytes."""
+    path = Path(__file__).resolve().parent / "payloads" / "ps4-app2usb.bin"
+    return path.read_bytes()
+
+
 def send_payload_binloader(
     ps4_ip: str,
     binloader_port: int = 9090,
@@ -143,14 +150,28 @@ def send_payload_binloader(
     remote_payload_path: str = "/data/payloads/ps4-app2usb.bin",
     local_payload_bytes: Optional[bytes] = None,
 ) -> int:
-    """Fetch payload from PS4 (or use provided bytes) and send directly to BinLoader port.
+    """Ensure ps4-app2usb.bin is on PS4 (uploads bundled fallback if missing) and send to BinLoader.
     Never opens a dummy probe socket on binloader_port first, as one-shot BinLoaders close on empty connects.
     """
-    if local_payload_bytes is None:
-        with PS4FTPClient(ps4_ip, ftp_port) as ftp:
-            payload = ftp.read_bytes(remote_payload_path)
-    else:
+    if local_payload_bytes is not None:
         payload = local_payload_bytes
+    else:
+        bundled = get_bundled_payload()
+        payload = bundled
+        try:
+            with PS4FTPClient(ps4_ip, ftp_port) as ftp:
+                try:
+                    payload = ftp.read_bytes(remote_payload_path)
+                except Exception:
+                    try:
+                        assert ftp.ftp is not None
+                        ftp.ftp.mkd("/data/payloads")
+                    except Exception:
+                        pass
+                    ftp.write_bytes(remote_payload_path, bundled)
+                    payload = bundled
+        except Exception:
+            payload = bundled
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(10.0)
