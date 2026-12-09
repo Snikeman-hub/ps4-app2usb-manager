@@ -4,6 +4,14 @@ Ein leichtgewichtiges Open-Source-Tool (reines Python 3.10+, **ohne externe Abh√
 
 ---
 
+## Screenshots
+
+| Desktop Web-GUI (EN / DE) | Mobile Ansicht |
+| :---: | :---: |
+| ![Desktop Web-GUI](docs/screenshots/desktop.png) | <img src="docs/screenshots/mobile.png" width="260" alt="Mobile Web-GUI"> |
+
+---
+
 ## Features
 
 * **Web-GUI (im ganzen Heimnetz erreichbar):**
