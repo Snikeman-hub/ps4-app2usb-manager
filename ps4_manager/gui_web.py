@@ -152,7 +152,7 @@ class AppState:
 
 
 HTML_PAGE = r"""<!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -169,7 +169,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .wrap { max-width: 1280px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-  input, select, button { background: #0d1117; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 11px; font-size: 0.9rem; }
+  input, select, button { background: #0d1117; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 11px; font-size: 0.9rem; min-height: 38px; }
+  input[type="checkbox"] { min-height: auto; width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
   button { cursor: pointer; font-weight: 600; transition: 0.15s; }
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -177,8 +178,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
   button.warn { background: #9e6a03; border-color: var(--amber); color: #fff; }
   button.danger { background: #b62324; border-color: var(--red); color: #fff; }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .lang-btn { padding: 6px 10px; font-size: 0.82rem; border-color: var(--accent); }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-  .stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+  .stat-val { font-size: 1.35rem; font-weight: 700; margin-top: 4px; }
   .muted { color: var(--muted); font-size: 0.85rem; }
   .bar-bg { height: 10px; background: #21262d; border-radius: 99px; overflow: hidden; margin-top: 8px; display: flex; }
   .bar-int { background: var(--accent); height: 100%; }
@@ -192,36 +194,60 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .b-usb { background: rgba(46,160,67,0.2); color: #7ee787; }
   .b-pin { background: rgba(210,153,34,0.2); color: #e3b341; }
   .b-orp { background: rgba(248,81,73,0.2); color: #ffa198; }
-  .icon { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; background: #21262d; }
-  .toast { position: fixed; bottom: 18px; right: 18px; background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: none; z-index: 99; }
+  .icon { width: 42px; height: 42px; border-radius: 6px; object-fit: cover; background: #21262d; display: block; }
+  .toast { position: fixed; bottom: 18px; right: 18px; left: auto; max-width: 92vw; background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 8px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: none; z-index: 99; }
   .progress-box { display: none; border-left: 4px solid var(--accent); }
+
+  @media (max-width: 768px) {
+    header { padding: 12px; }
+    .wrap { padding: 10px; gap: 10px; }
+    .hdr-controls { width: 100%; }
+    .hdr-controls input, .hdr-controls select, .hdr-controls button { flex: 1 1 auto; }
+    .actions-bar button { width: 100%; }
+    #search { width: 100% !important; }
+    thead { display: none; }
+    table, tbody, tr, td { display: block; width: 100%; }
+    tr { display: grid; grid-template-columns: 32px 48px 1fr auto; grid-template-areas: "chk ico title lock" "chk ico meta size"; gap: 4px 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); align-items: center; }
+    td { border: none; padding: 0; }
+    td.c-chk { grid-area: chk; }
+    td.c-ico { grid-area: ico; }
+    td.c-title { grid-area: title; font-size: 0.95rem; }
+    td.c-id { grid-area: meta; font-size: 0.8rem; color: var(--muted); }
+    td.c-loc { display: inline; }
+    td.c-size { grid-area: size; text-align: right; font-weight: 700; font-size: 0.85rem; }
+    td.c-pin { grid-area: lock; text-align: right; }
+    .toast { left: 12px; right: 12px; bottom: 12px; text-align: center; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>🎮 PS4 App2USB Manager</h1>
-  <div class="row">
-    <input id="ps4Ip" placeholder="PS4 IP (z. B. 192.168.2.164)" style="width:165px">
-    <input id="ftpPort" type="number" value="2121" style="width:78px" title="FTP Port">
-    <input id="binPort" type="number" value="9090" style="width:78px" title="BinLoader Port">
+  <div class="row" style="justify-content:space-between; flex:1 1 auto">
+    <h1>🎮 PS4 App2USB Manager</h1>
+    <button class="lang-btn" id="langBtn" onclick="toggleLang()">EN / DE</button>
+  </div>
+  <div class="row hdr-controls">
+    <input id="ps4Ip" placeholder="PS4 IP (e.g. 192.168.2.179)" style="width:165px">
+    <input id="ftpPort" type="number" value="2121" style="width:76px" title="FTP Port">
+    <input id="binPort" type="number" value="9090" style="width:76px" title="BinLoader Port">
     <select id="usbMount"><option value="usb0">usb0</option><option value="usb1">usb1</option></select>
-    <button onclick="discover()">🔍 LAN suchen</button>
-    <button class="primary" onclick="scanPs4()">🔄 PS4 auslesen</button>
+    <button id="btnDiscover" onclick="discover()">🔍 Find PS4</button>
+    <button id="btnScan" class="primary" onclick="scanPs4()">🔄 Scan PS4</button>
   </div>
 </header>
 
 <div class="wrap">
   <div class="stats">
     <div class="card">
-      <div class="muted">Intern (INT)</div>
+      <div class="muted" id="lblInt">Internal (INT)</div>
       <div class="stat-val" id="statInt">–</div>
     </div>
     <div class="card">
-      <div class="muted">Extern (USB)</div>
+      <div class="muted" id="lblUsb">External (USB)</div>
       <div class="stat-val" id="statUsb">–</div>
     </div>
     <div class="card">
-      <div class="muted">Auswahl-Vorschau (Dry-Run)</div>
+      <div class="muted" id="lblPlan">Selection Preview (Dry-Run)</div>
       <div class="stat-val" id="statPlan" style="font-size:1.05rem">–</div>
       <div class="bar-bg"><div class="bar-int" id="barInt"></div><div class="bar-usb" id="barUsb"></div></div>
     </div>
@@ -229,52 +255,52 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   <div class="card progress-box" id="jobBox">
     <div class="row" style="justify-content:space-between">
-      <strong id="jobMsg">Läuft...</strong>
+      <strong id="jobMsg">Running...</strong>
       <span id="jobStats" class="muted"></span>
     </div>
     <div class="bar-bg" style="margin-top:8px"><div class="bar-usb" id="jobBar" style="width:0%"></div></div>
   </div>
 
   <div class="card row" style="justify-content:space-between">
-    <div class="row">
-      <input id="search" placeholder="Spiel oder CUSA suchen..." oninput="render()" style="width:220px">
+    <div class="row" style="flex:1 1 auto">
+      <input id="search" placeholder="Search title or CUSA..." oninput="render()" style="width:220px">
       <select id="filterLoc" onchange="render()">
-        <option value="ALL">Alle Orte</option>
-        <option value="INT">Nur Intern (INT)</option>
-        <option value="USB">Nur Extern (USB)</option>
-        <option value="ORPHAN">Nur verwaiste USB-Ordner (!)</option>
+        <option value="ALL" id="optAll">All locations</option>
+        <option value="INT" id="optInt">Internal only (INT)</option>
+        <option value="USB" id="optUsb">External only (USB)</option>
+        <option value="ORPHAN" id="optOrphan">USB Leftovers only (!)</option>
       </select>
-      <label class="row muted" style="gap:5px"><input type="checkbox" id="showHb" onchange="toggleHb()"> Homebrew</label>
+      <label class="row muted" style="gap:5px"><input type="checkbox" id="showHb" onchange="toggleHb()"> <span id="lblHb">Homebrew</span></label>
     </div>
     <div class="row">
-      <span class="muted">Regel ≥</span>
+      <span class="muted" id="lblRule">Rule ≥</span>
       <input id="ruleGb" type="number" value="10" style="width:64px">
       <span class="muted">GB → USB</span>
-      <button onclick="applySizeRule()">Anwenden</button>
-      <label class="row muted" style="gap:5px"><input type="checkbox" id="modeMove" checked> Opt-In (MODE_MOVE)</label>
+      <button id="btnApplyRule" onclick="applySizeRule()">Apply</button>
+      <label class="row muted" style="gap:5px"><input type="checkbox" id="modeMove" checked> <span id="lblModeMove">Opt-In (MODE_MOVE)</span></label>
     </div>
   </div>
 
-  <div class="card row" style="justify-content:space-between">
-    <div class="row">
-      <button class="primary" onclick="saveIni()">💾 app2usb.ini speichern</button>
-      <button class="warn" onclick="triggerPayload()">🚀 Payload starten (Port 9090)</button>
-      <button class="success" onclick="moveBack()">⬅️ USB → Intern zurückholen</button>
+  <div class="card row actions-bar" style="justify-content:space-between">
+    <div class="row actions-bar" style="flex:1 1 auto">
+      <button id="btnSaveIni" class="primary" onclick="saveIni()">💾 Save app2usb.ini</button>
+      <button id="btnPayload" class="warn" onclick="triggerPayload()">🚀 Run Payload (Port 9090)</button>
+      <button id="btnMoveBack" class="success" onclick="moveBack()">⬅️ Move USB → Internal</button>
     </div>
-    <button class="danger" id="btnOrphan" onclick="cleanOrphans()" style="display:none">🧹 Verwaiste USB-Ordner bereinigen</button>
+    <button class="danger" id="btnOrphan" onclick="cleanOrphans()" style="display:none">🧹 Clean USB leftovers</button>
   </div>
 
   <div class="card" style="overflow-x:auto; padding:0">
     <table>
       <thead>
         <tr>
-          <th style="width:42px"><input type="checkbox" id="chkAll" onclick="toggleAllVisible(this.checked)" title="Alle sichtbaren USB an/abwählen"></th>
-          <th style="width:52px">Icon</th>
-          <th onclick="sortBy('title')">Titel</th>
-          <th onclick="sortBy('title_id')">Title ID</th>
-          <th onclick="sortBy('location')">Ort</th>
-          <th onclick="sortBy('app_size')">Größe</th>
-          <th>Pin</th>
+          <th style="width:42px"><input type="checkbox" id="chkAll" onclick="toggleAllVisible(this.checked)"></th>
+          <th style="width:52px" id="thIcon">Icon</th>
+          <th id="thTitle" onclick="sortBy('title')">Title</th>
+          <th id="thId" onclick="sortBy('title_id')">Title ID</th>
+          <th id="thLoc" onclick="sortBy('location')">Location</th>
+          <th id="thSize" onclick="sortBy('app_size')">Size</th>
+          <th id="thLock">Lock</th>
         </tr>
       </thead>
       <tbody id="tbody"></tbody>
@@ -285,6 +311,85 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <div class="toast" id="toast"></div>
 
 <script>
+const I18N = {
+  en: {
+    discover: '🔍 Find PS4', scan: '🔄 Scan PS4', lblInt: 'Internal (INT)', lblUsb: 'External (USB)',
+    lblPlan: 'Selection Preview (Dry-Run)', searchPh: 'Search title or CUSA...',
+    optAll: 'All locations', optInt: 'Internal only (INT)', optUsb: 'External only (USB)', optOrphan: 'USB Leftovers only (!)',
+    lblRule: 'Rule ≥', applyRule: 'Apply', lblModeMove: 'Opt-In (MODE_MOVE)',
+    saveIni: '💾 Save app2usb.ini', triggerPayload: '🚀 Run Payload (Port 9090)', moveBack: '⬅️ Move USB → Internal',
+    thIcon: 'Icon', thTitle: 'Title', thId: 'Title ID', thLoc: 'Location', thSize: 'Size', thLock: 'Lock',
+    games: 'games', scanning: 'Scanning PS4 via FTP...', searchingLan: 'Searching LAN for PS4...',
+    noPs4: 'No PS4 found. Please enter IP manually.', foundPs4: (ip, b) => `Found: ${ip} (${b})`,
+    loaded: n => `${n} titles loaded.`, ruleApplied: gb => `Rule >= ${gb} GB applied.`,
+    iniSaved: n => `app2usb.ini saved (${n} entries).`, payloadSent: b => `Payload (${b} bytes) sent to BinLoader!`,
+    noneToMove: 'No USB games unchecked for moving back.',
+    confirmMove: n => `Move ${n} games from USB back to Internal via FTP?`,
+    moveStarted: 'Move-back started!', orphanBtn: n => `🧹 Clean ${n} USB leftover folder(s)`,
+    confirmOrphan: ids => `Delete incomplete metadata-only USB folders for ${ids}?`,
+    orphanCleaned: n => `${n} leftover entries cleaned.`,
+    lockBadge: 'LOCKED', lockTip: 'Locked to Internal (click to unlock)', unlockTip: 'Lock to Internal (prevent moving)',
+    orphanBadge: '! USB Leftover', orphanTip: 'Incomplete USB folder without .pkg (can block app2usb)'
+  },
+  de: {
+    discover: '🔍 LAN suchen', scan: '🔄 PS4 auslesen', lblInt: 'Intern (INT)', lblUsb: 'Extern (USB)',
+    lblPlan: 'Auswahl-Vorschau (Dry-Run)', searchPh: 'Spiel oder CUSA suchen...',
+    optAll: 'Alle Orte', optInt: 'Nur Intern (INT)', optUsb: 'Nur Extern (USB)', optOrphan: 'Nur USB-Reste (!)',
+    lblRule: 'Regel ≥', applyRule: 'Anwenden', lblModeMove: 'Opt-In (MODE_MOVE)',
+    saveIni: '💾 app2usb.ini speichern', triggerPayload: '🚀 Payload starten (Port 9090)', moveBack: '⬅️ USB → Intern zurückholen',
+    thIcon: 'Icon', thTitle: 'Titel', thId: 'Title ID', thLoc: 'Ort', thSize: 'Größe', thLock: 'Sperre',
+    games: 'Spiele', scanning: 'Lese Spieleliste von PS4...', searchingLan: 'Suche PS4 im LAN...',
+    noPs4: 'Keine PS4 gefunden. Bitte IP manuell eingeben.', foundPs4: (ip, b) => `Gefunden: ${ip} (${b})`,
+    loaded: n => `${n} Titel eingelesen.`, ruleApplied: gb => `Regel >= ${gb} GB angewendet.`,
+    iniSaved: n => `app2usb.ini gespeichert (${n} Einträge).`, payloadSent: b => `Payload (${b} Bytes) an BinLoader gesendet!`,
+    noneToMove: 'Keine USB-Spiele zum Zurückholen abgewählt.',
+    confirmMove: n => `${n} Spiele jetzt per FTP von USB zurück auf Intern verschieben?`,
+    moveStarted: 'Rücktransfer gestartet!', orphanBtn: n => `🧹 ${n} verwaiste USB-Ordner bereinigen`,
+    confirmOrphan: ids => `Unvollständige USB-Metadaten-Ordner (ohne .pkg) für ${ids} löschen?`,
+    orphanCleaned: n => `${n} Einträge bereinigt.`,
+    lockBadge: 'GESPERRT', lockTip: 'Auf Intern gesperrt (Klick zum Entsperren)', unlockTip: 'Auf Intern sperren (Schutz vor Verschieben)',
+    orphanBadge: '! USB-Rest', orphanTip: 'Unvollständiger USB-Ordner ohne .pkg (kann app2usb blockieren)'
+  }
+};
+
+let lang = localStorage.getItem('ps4_lang') || 'en';
+const t = () => I18N[lang] || I18N.en;
+
+function applyLang() {
+  const L = t();
+  document.documentElement.lang = lang;
+  document.getElementById('langBtn').textContent = lang === 'en' ? '🌐 EN | de' : '🌐 DE | en';
+  document.getElementById('btnDiscover').textContent = L.discover;
+  document.getElementById('btnScan').textContent = L.scan;
+  document.getElementById('lblInt').textContent = L.lblInt;
+  document.getElementById('lblUsb').textContent = L.lblUsb;
+  document.getElementById('lblPlan').textContent = L.lblPlan;
+  document.getElementById('search').placeholder = L.searchPh;
+  document.getElementById('optAll').textContent = L.optAll;
+  document.getElementById('optInt').textContent = L.optInt;
+  document.getElementById('optUsb').textContent = L.optUsb;
+  document.getElementById('optOrphan').textContent = L.optOrphan;
+  document.getElementById('lblRule').textContent = L.lblRule;
+  document.getElementById('btnApplyRule').textContent = L.applyRule;
+  document.getElementById('lblModeMove').textContent = L.lblModeMove;
+  document.getElementById('btnSaveIni').textContent = L.saveIni;
+  document.getElementById('btnPayload').textContent = L.triggerPayload;
+  document.getElementById('btnMoveBack').textContent = L.moveBack;
+  document.getElementById('thIcon').textContent = L.thIcon;
+  document.getElementById('thTitle').textContent = L.thTitle;
+  document.getElementById('thId').textContent = L.thId;
+  document.getElementById('thLoc').textContent = L.thLoc;
+  document.getElementById('thSize').textContent = L.thSize;
+  document.getElementById('thLock').textContent = L.thLock;
+}
+
+function toggleLang() {
+  lang = lang === 'en' ? 'de' : 'en';
+  localStorage.setItem('ps4_lang', lang);
+  applyLang();
+  render();
+}
+
 let state = { config: {}, ini: { mode_move: true, title_ids: [] }, games: [], job: {} };
 let desiredUsb = new Set();
 let sortKey = 'app_size', sortAsc = false;
@@ -303,7 +408,7 @@ async function api(url, method='GET', body=null) {
   if (body !== null) opts.body = JSON.stringify(body);
   const res = await fetch(url, opts);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request fehlgeschlagen');
+  if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
 
@@ -345,6 +450,7 @@ function updateJobUI(job) {
 }
 
 async function init() {
+  applyLang();
   const data = await api('/api/state');
   loadStateIntoUI(data);
   if (data.config.ps4_ip && data.games.length === 0) {
@@ -365,11 +471,11 @@ async function saveCfg() {
 
 async function discover() {
   try {
-    toast('Suche PS4 im LAN...');
+    toast(t().searchingLan);
     const res = await api('/api/discover', 'POST', { ftp_port: parseInt(document.getElementById('ftpPort').value, 10) });
-    if (res.found.length === 0) return toast('Keine PS4 gefunden. Bitte IP manuell eingeben.', true);
+    if (res.found.length === 0) return toast(t().noPs4, true);
     document.getElementById('ps4Ip').value = res.found[0].ip;
-    toast(`Gefunden: ${res.found[0].ip} (${res.found[0].banner})`);
+    toast(t().foundPs4(res.found[0].ip, res.found[0].banner));
     await saveCfg();
     await scanPs4();
   } catch (e) { toast(e.message, true); }
@@ -378,10 +484,10 @@ async function discover() {
 async function scanPs4() {
   try {
     await saveCfg();
-    toast('Lese Spieleliste von PS4...');
+    toast(t().scanning);
     const data = await api('/api/scan', 'POST');
     loadStateIntoUI(data);
-    toast(`${data.games.length} Titel eingelesen.`);
+    toast(t().loaded(data.games.length));
   } catch (e) { toast(e.message, true); }
 }
 
@@ -395,7 +501,7 @@ function applySizeRule() {
     if (!g.is_homebrew && g.app_gb >= minGb && !pinned.has(g.title_id)) desiredUsb.add(g.title_id);
   }
   render();
-  toast(`Regel >= ${minGb} GB angewendet.`);
+  toast(t().ruleApplied(minGb));
 }
 
 function togglePin(tid) {
@@ -448,6 +554,7 @@ function sortBy(k) {
 }
 
 function render() {
+  const L = t();
   const pinned = new Set(state.config.pinned_ids || []);
   let intC=0, intB=0, usbC=0, usbB=0, toUsbC=0, toUsbB=0, toIntC=0, toIntB=0;
   const orphans = [];
@@ -460,8 +567,8 @@ function render() {
     if (!want && g.location === 'USB') { toIntC++; toIntB += g.app_size; }
   }
   const gb = b => (b / (1024**3)).toFixed(2);
-  document.getElementById('statInt').textContent = `${intC} Spiele (${gb(intB)} GB)`;
-  document.getElementById('statUsb').textContent = `${usbC} Spiele (${gb(usbB)} GB)`;
+  document.getElementById('statInt').textContent = `${intC} ${L.games} (${gb(intB)} GB)`;
+  document.getElementById('statUsb').textContent = `${usbC} ${L.games} (${gb(usbB)} GB)`;
   document.getElementById('statPlan').textContent = `→ USB: ${toUsbC} (${gb(toUsbB)} GB) | → INT: ${toIntC} (${gb(toIntB)} GB)`;
   const tot = intB + usbB || 1;
   document.getElementById('barInt').style.width = `${(intB/tot*100).toFixed(1)}%`;
@@ -469,7 +576,7 @@ function render() {
 
   const btnOrp = document.getElementById('btnOrphan');
   btnOrp.style.display = orphans.length ? 'inline-block' : 'none';
-  btnOrp.textContent = `🧹 ${orphans.length} verwaiste USB-Ordner bereinigen`;
+  btnOrp.textContent = L.orphanBtn(orphans.length);
 
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
@@ -478,17 +585,17 @@ function render() {
     const want = desiredUsb.has(g.title_id);
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><input type="checkbox" ${want?'checked':''} ${isPin||g.is_homebrew?'disabled':''} onchange="toggleDesired('${g.title_id}', this.checked)"></td>
-      <td><img class="icon" loading="lazy" src="/api/icon/${g.title_id}" onerror="this.style.visibility='hidden'"></td>
-      <td>
+      <td class="c-chk"><input type="checkbox" ${want?'checked':''} ${isPin||g.is_homebrew?'disabled':''} onchange="toggleDesired('${g.title_id}', this.checked)"></td>
+      <td class="c-ico"><img class="icon" loading="lazy" src="/api/icon/${g.title_id}" onerror="this.style.visibility='hidden'"></td>
+      <td class="c-title">
         <strong>${g.title}</strong>
-        ${isPin ? '<span class="badge b-pin">PIN</span>' : ''}
-        ${g.has_orphan_usb ? '<span class="badge b-orp" title="Leerer/unvollstaendiger USB-Ordner blockiert app2usb">! USB-Rest</span>' : ''}
+        ${isPin ? `<span class="badge b-pin">${L.lockBadge}</span>` : ''}
+        ${g.has_orphan_usb ? `<span class="badge b-orp" title="${L.orphanTip}">${L.orphanBadge}</span>` : ''}
       </td>
-      <td><code>${g.title_id}</code> <span class="muted">v${g.app_ver}</span></td>
-      <td><span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
-      <td>${g.app_gb.toFixed(2)} GB</td>
-      <td><button onclick="togglePin('${g.title_id}')" title="Immer Intern">${isPin?'📌':'📍'}</button></td>
+      <td class="c-id"><code>${g.title_id}</code> <span class="muted">v${g.app_ver}</span> <span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
+      <td class="c-loc"><span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
+      <td class="c-size">${g.app_gb.toFixed(2)} GB</td>
+      <td class="c-pin"><button onclick="togglePin('${g.title_id}')" title="${isPin?L.lockTip:L.unlockTip}">${isPin?'🔒':'🔓'}</button></td>
     `;
     tbody.appendChild(tr);
   }
@@ -501,7 +608,7 @@ async function saveIni() {
       mode_move: modeMove,
       desired_usb_ids: Array.from(desiredUsb),
     });
-    toast(`app2usb.ini gespeichert (${res.count} Eintraege).`);
+    toast(t().iniSaved(res.count));
   } catch (e) { toast(e.message, true); }
 }
 
@@ -509,29 +616,29 @@ async function triggerPayload() {
   try {
     await saveIni();
     const res = await api('/api/trigger-payload', 'POST');
-    toast(`Payload (${res.bytes} Bytes) an BinLoader gesendet!`);
+    toast(t().payloadSent(res.bytes));
   } catch (e) { toast(e.message, true); }
 }
 
 async function moveBack() {
   const toMove = state.games.filter(g => !g.is_homebrew && g.location === 'USB' && !desiredUsb.has(g.title_id)).map(g => g.title_id);
-  if (toMove.length === 0) return toast('Keine USB-Spiele zum Zurueckholen abgewählt.', true);
-  if (!confirm(`${toMove.length} Spiele jetzt per FTP von USB zurück auf Intern verschieben?`)) return;
+  if (toMove.length === 0) return toast(t().noneToMove, true);
+  if (!confirm(t().confirmMove(toMove.length))) return;
   try {
     await saveIni();
     const res = await api('/api/move-back', 'POST', { title_ids: toMove });
     updateJobUI(res.job);
-    toast('Rücktransfer gestartet!');
+    toast(t().moveStarted);
   } catch (e) { toast(e.message, true); }
 }
 
 async function cleanOrphans() {
   const orphans = state.games.filter(g => g.has_orphan_usb).map(g => g.title_id);
   if (!orphans.length) return;
-  if (!confirm(`Verwaiste USB-Metadaten-Ordner für ${orphans.join(', ')} loeschen?`)) return;
+  if (!confirm(t().confirmOrphan(orphans.join(', ')))) return;
   try {
     const res = await api('/api/clean-orphans', 'POST', { title_ids: orphans });
-    toast(`${res.removed.length} Eintraege bereinigt.`);
+    toast(t().orphanCleaned(res.removed.length));
     await scanPs4();
   } catch (e) { toast(e.message, true); }
 }
