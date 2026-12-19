@@ -8,3 +8,13 @@ dist/
 build/
 .pytest_cache/
 data/
+.env
+*config.json
+!config.example.json
+*.key
+*.pem
+*.db
+*.sqlite*
+*.log
+screens/
+ui_cache/

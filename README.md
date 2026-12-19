@@ -32,6 +32,53 @@ A lightweight, **zero-dependency Python 3.10+** tool for jailbroken PS4 consoles
 
 ---
 
+## Architecture & File Layout
+
+```text
+ps4_app2usb_manager/
+├── ps4_manager/
+│   ├── sfo.py                 # Pure-Python PS4 param.sfo binary metadata parser
+│   ├── config.py              # Config persistence (~/.config/ps4-app2usb/config.json) & LAN FTP auto-discovery
+│   ├── ftp_client.py          # 64-bit FTP LIST scanner, icon fetcher, orphan cleaner & USB->INT streaming
+│   ├── app2usb.py             # app2usb.ini parser/writer, dry-run planner & BinLoader (9090) sender
+│   ├── gui_web.py             # Zero-dependency LAN Web-GUI server (HTTP API + responsive EN/DE UI)
+│   ├── tui.py                 # Headless curses TUI with Spacebar multi-select
+│   ├── cli.py                 # Scriptable CLI entry point
+│   └── payloads/
+│       └── ps4-app2usb.bin    # Bundled App2USB payload (auto-uploaded if missing on PS4)
+├── tests/test_ps4_manager.py  # Automated unit test suite (unittest)
+├── config.example.json        # Anonymized configuration template
+├── Dockerfile & docker-compose.yml
+├── CHANGELOG.md
+└── pyproject.toml
+```
+
+---
+
+## Prerequisites & Dependencies
+
+* **Hardware & Peripherals:**
+  * Jailbroken **PlayStation 4 / PS4 Pro** running **GoldHEN** (with FTP Server enabled).
+  * External **exFAT** USB drive connected to `usb0` (or `usb1`) for `app2usb`.
+  * Local network (LAN / Wi-Fi) between the host running this tool and the PS4.
+* **System & Runtime Environment:**
+  * **Host:** Any Linux, macOS, or Windows machine (or headless homelab Docker host such as LXC/Debian).
+  * **Runtime:** **Python 3.10+** (standard library only, **no pip packages required**) **or** **Docker + Docker Compose** (`python:3.12-slim`).
+  * **Display / GUI:** **None required** — runs completely headless (`gui` serves a web page; `tui` uses terminal `curses`).
+* **External Services, Access & Config Paths (no API keys required):**
+  * **PS4 GoldHEN FTP:** Anonymous login (`anonymous`/`anonymous`), default port `2121`.
+  * **PS4 GoldHEN BinLoader (optional):** Raw TCP payload port `9090` (*GoldHEN → Server Settings → Enable BinLoader Server*); fallback: **Payload Guest** homebrew on PS4.
+  * **Local persistence:** `~/.config/ps4-app2usb/config.json` (see `config.example.json`) and `~/.cache/ps4-app2usb/icons/` (in Docker mapped to `./data/config` and `./data/cache`).
+* **Network & Ports:**
+  * `TCP 8765` (inbound on host, **LAN-only** — do not expose publicly without authentication).
+  * `TCP 2121` (outbound to PS4 FTP) and `TCP 9090` (outbound to PS4 BinLoader).
+  * For Docker LAN Auto-Discovery (`discover`), `network_mode: host` is required so the container shares the host subnet.
+* **Known Limitations:**
+  * FTP cannot create POSIX symlinks on PS4, so **`INT → USB`** always requires running the `app2usb` payload on the console (`USB → INT` works purely via FTP).
+  * Retail disc installations without `app.pkg` cannot be moved by `app2usb`.
+
+---
+
 ## Quick Start (No `pip install` needed)
 
 ```bash

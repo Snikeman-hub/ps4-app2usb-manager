@@ -1,0 +1,10 @@
+{
+  "ps4_ip": "192.168.1.100",
+  "ftp_port": 2121,
+  "binloader_port": 9090,
+  "usb_mount": "usb0",
+  "pinned_ids": [
+    "CUSA00001"
+  ],
+  "show_homebrew": false
+}
