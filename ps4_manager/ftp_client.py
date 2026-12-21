@@ -300,8 +300,9 @@ class PS4FTPClient:
         dst_dir: str,
         dst_name: str,
         progress_cb: Optional[Callable[[int, int, float], None]] = None,
+        delete_source: bool = False,
     ) -> int:
-        """Stream a file from USB to Internal via .tmp, verify 64-bit LIST size, swap atomically, delete USB file."""
+        """Stream a file via .tmp, verify 64-bit LIST size, rename atomically (optionally delete source)."""
         src_path = f"{src_dir}/{src_entry.name}"
         dst_path = f"{dst_dir}/{dst_name}"
         tmp_path = f"{dst_path}.tmp"
@@ -352,78 +353,88 @@ class PS4FTPClient:
             except Exception:
                 pass
             dst_client.ftp.rename(tmp_path, dst_path)
-            self.ftp.delete(src_path)
+            if delete_source:
+                self.ftp.delete(src_path)
             return src_entry.size
+
+    def find_usb_pkg_paths(self, title_id: str) -> list[tuple[str, str, ListEntry]]:
+        """Return [(label, usb_dir, ListEntry)] for base, patch, and DLC PKGs on USB."""
+        usb_ps4_dir = f"/mnt/{self.usb_mount}/PS4"
+        found: list[tuple[str, str, ListEntry]] = []
+
+        usb_pkg = self._find_usb_pkg(f"{usb_ps4_dir}/{title_id}")
+        if usb_pkg:
+            found.append(("01_app", f"{usb_ps4_dir}/{title_id}", usb_pkg))
+
+        usb_patch = self._find_usb_pkg(f"{usb_ps4_dir}/updates/{title_id}")
+        if usb_patch:
+            found.append(("02_patch", f"{usb_ps4_dir}/updates/{title_id}", usb_patch))
+
+        try:
+            for dlc_dir in self.nlst(f"/user/addcont/{title_id}"):
+                usb_dlc_dir = f"{usb_ps4_dir}/dlc/{title_id}/{dlc_dir}"
+                usb_dlc = self._find_usb_pkg(usb_dlc_dir)
+                if not usb_dlc:
+                    usb_dlc_dir = f"{usb_ps4_dir}/dlc/{title_id}"
+                    usb_dlc = self._find_usb_pkg(usb_dlc_dir)
+                if usb_dlc and not any(x[2].name == usb_dlc.name and x[1] == usb_dlc_dir for x in found):
+                    found.append((f"03_dlc_{dlc_dir}", usb_dlc_dir, usb_dlc))
+        except Exception:
+            pass
+
+        return found
+
+    def list_staged_pkgs(self) -> list[dict]:
+        """List staged game PKGs inside /data/pkg created by move-back."""
+        staged: list[dict] = []
+        try:
+            for entry in self.list_dir("/data/pkg"):
+                if not entry.is_dir and entry.name.endswith(".pkg") and entry.name.startswith(GAME_PREFIXES):
+                    staged.append({"name": entry.name, "size": entry.size, "gb": round(entry.size / (1024**3), 2)})
+        except Exception:
+            pass
+        return staged
+
+    def clean_staged_pkgs(self, filenames: list[str]) -> list[str]:
+        """Delete specified staged .pkg files from /data/pkg."""
+        assert self.ftp is not None
+        removed: list[str] = []
+        for name in filenames:
+            if "/" in name or not name.endswith(".pkg"):
+                continue
+            self.ftp.delete(f"/data/pkg/{name}")
+            removed.append(name)
+        return removed
 
     def move_game_to_internal(
         self,
         title_id: str,
         progress_cb: Optional[Callable[[str, int, int, float], None]] = None,
     ) -> int:
-        """Move base app.pkg, patch.pkg, and DLC ac.pkg for a game from USB back to Internal."""
-        usb_ps4_dir = f"/mnt/{self.usb_mount}/PS4"
+        """Safely stage base, patch, and DLC PKGs from USB into /data/pkg/ for native PS4 installation.
+        Direct FTP overwrite of /user/app/<ID>/app.pkg causes CE-30012-6 on OrbisOS; staging to /data/pkg/
+        keeps both the USB copy and save data completely intact until installed via Package Installer.
+        """
+        assert self.ftp is not None
+        try:
+            self.ftp.mkd("/data/pkg")
+        except Exception:
+            pass
+
+        pkgs = self.find_usb_pkg_paths(title_id)
+        if not pkgs:
+            raise FileNotFoundError(f"No .pkg files found on USB for {title_id}")
+
         moved_bytes = 0
-
-        # 1. Base app.pkg
-        app_entries = self.list_dir(f"/user/app/{title_id}")
-        app_entry = next((e for e in app_entries if e.name == "app.pkg"), None)
-        if app_entry and app_entry.is_usb:
-            usb_pkg = self._find_usb_pkg(f"{usb_ps4_dir}/{title_id}")
-            if not usb_pkg:
-                raise FileNotFoundError(f"No .pkg found in {usb_ps4_dir}/{title_id}")
+        for label, usb_dir, entry in pkgs:
+            dst_name = f"{title_id}_{label}.pkg"
             moved_bytes += self._stream_copy_atomic(
-                f"{usb_ps4_dir}/{title_id}",
-                usb_pkg,
-                f"/user/app/{title_id}",
-                "app.pkg",
-                lambda done, tot, mbs: progress_cb("app.pkg", done, tot, mbs) if progress_cb else None,
+                usb_dir,
+                entry,
+                "/data/pkg",
+                dst_name,
+                lambda done, tot, mbs, lbl=label: progress_cb(lbl, done, tot, mbs) if progress_cb else None,
+                delete_source=False,
             )
-
-        # 2. Patch
-        try:
-            patch_entries = self.list_dir(f"/user/patch/{title_id}")
-            patch_entry = next((e for e in patch_entries if e.name == "patch.pkg"), None)
-            if patch_entry and patch_entry.is_usb:
-                usb_patch = self._find_usb_pkg(f"{usb_ps4_dir}/updates/{title_id}")
-                if usb_patch:
-                    moved_bytes += self._stream_copy_atomic(
-                        f"{usb_ps4_dir}/updates/{title_id}",
-                        usb_patch,
-                        f"/user/patch/{title_id}",
-                        "patch.pkg",
-                        lambda done, tot, mbs: progress_cb("patch.pkg", done, tot, mbs) if progress_cb else None,
-                    )
-        except Exception:
-            pass
-
-        # 3. DLCs
-        try:
-            for dlc_dir in self.nlst(f"/user/addcont/{title_id}"):
-                dlc_entries = self.list_dir(f"/user/addcont/{title_id}/{dlc_dir}")
-                ac_entry = next((e for e in dlc_entries if e.name == "ac.pkg"), None)
-                if ac_entry and ac_entry.is_usb:
-                    usb_dlc_dir = f"{usb_ps4_dir}/dlc/{title_id}/{dlc_dir}"
-                    usb_dlc = self._find_usb_pkg(usb_dlc_dir)
-                    if not usb_dlc:
-                        usb_dlc_dir = f"{usb_ps4_dir}/dlc/{title_id}"
-                        usb_dlc = self._find_usb_pkg(usb_dlc_dir)
-                    if usb_dlc:
-                        moved_bytes += self._stream_copy_atomic(
-                            usb_dlc_dir,
-                            usb_dlc,
-                            f"/user/addcont/{title_id}/{dlc_dir}",
-                            "ac.pkg",
-                            lambda done, tot, mbs, d=dlc_dir: (
-                                progress_cb(f"dlc/{d}", done, tot, mbs) if progress_cb else None
-                            ),
-                        )
-        except Exception:
-            pass
-
-        # Clean up now-empty metadata folders on USB (refuses if any .pkg remains)
-        try:
-            self.clean_orphan_usb_folders([title_id])
-        except Exception:
-            pass
 
         return moved_bytes

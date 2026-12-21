@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.2.0] - 2026-12-21
+### Fixed
+- **CE-30012-6 fix for `USB → Internal` move-back:** Direct FTP overwrite of `/user/app/<ID>/app.pkg` fails to boot on OrbisOS (`CE-30012-6`). Replaced with two clean, native PS4 installation paths.
+
+### Added
+- **Automatic Remote Package Installer (`Port 12800`) mode (`rpi.py`):** If RPI (`FLTZ00003`) is open on the PS4, streams USB `.pkg` files (base + patch + DLC) directly over HTTP (`/api/usb-stream/...` with `Range` support) and triggers native PS4 background installation automatically.
+- **Zero-setup `/data/pkg/` fallback:** If RPI is not running, safely stages base + patch + DLC PKGs into `/data/pkg/` (keeping USB files and save data intact) for installation via GoldHEN Package Installer, plus a `🧹 Clean /data/pkg/` cleanup banner/button.
+- Live **RPI :12800 ON/OFF** status badge in Web-GUI.
+
 ## [v1.1.0] - 2026-12-21
 ### Added
 - Direct per-game **1-click `⬅️ INT` button** on every USB game row/card (desktop & mobile) to move a single game back from USB to Internal without touching other checkboxes.

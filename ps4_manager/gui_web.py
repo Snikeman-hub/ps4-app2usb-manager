@@ -13,16 +13,21 @@ from urllib.parse import urlparse
 from .app2usb import App2USBIni, send_payload_binloader
 from .config import AppConfig, discover_ps4_ftp, save_config
 from .ftp_client import GameInfo, PS4FTPClient
+from .rpi import get_local_ip_for, is_rpi_online, rpi_install_urls, rpi_uninstall_game
 
 
 class AppState:
     """Thread-safe shared state for the Web-GUI backend."""
 
-    def __init__(self, cfg: AppConfig):
+    def __init__(self, cfg: AppConfig, server_port: int = 8765):
         self.cfg = cfg
+        self.server_port = server_port
         self.lock = threading.Lock()
         self.games: list[GameInfo] = []
         self.ini: App2USBIni = App2USBIni.parse("")
+        self.staged_pkgs: list[dict[str, Any]] = []
+        self.rpi_online: bool = False
+        self.stream_map: dict[str, tuple[str, int]] = {}
         self.last_scan: Optional[float] = None
         self.last_error: str = ""
         self.icon_cache: dict[str, bytes] = {}
@@ -46,14 +51,18 @@ class AppState:
             raise ValueError("Keine PS4-IP konfiguriert. Bitte IP eingeben oder LAN-Suche starten.")
         with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
             games = sorted(ftp.scan_games(include_patches_dlc=False), key=lambda g: g.app_size, reverse=True)
+            staged = ftp.list_staged_pkgs()
             try:
                 ini_raw = ftp.read_bytes(self.cfg.ini_path).decode("utf-8", errors="replace")
                 ini = App2USBIni.parse(ini_raw)
             except Exception:
                 ini = App2USBIni.parse("")
+        rpi_up = is_rpi_online(self.cfg.ps4_ip)
         with self.lock:
             self.games = games
             self.ini = ini
+            self.staged_pkgs = staged
+            self.rpi_online = rpi_up
             self.last_scan = time.time()
             self.last_error = ""
         return self.snapshot()
@@ -99,6 +108,8 @@ class AppState:
                     "title_ids": self.ini.title_ids,
                 },
                 "games": [g.to_dict() for g in self.games],
+                "staged_pkgs": list(self.staged_pkgs),
+                "rpi_online": self.rpi_online,
                 "last_scan": self.last_scan,
                 "last_error": self.last_error,
                 "job": dict(self.job),
@@ -107,11 +118,11 @@ class AppState:
     def start_move_back(self, title_ids: list[str]) -> None:
         with self.lock:
             if self.job["running"]:
-                raise RuntimeError("Es laeuft bereits ein Hintergrund-Job.")
+                raise RuntimeError("A background job is already running.")
             self.job = {
                 "running": True,
                 "kind": "move_back",
-                "message": f"Starte Ruecktransfer fuer {len(title_ids)} Spiele...",
+                "message": f"Starting move-back for {len(title_ids)} game(s)...",
                 "current_id": "",
                 "current_part": "",
                 "done_count": 0,
@@ -123,30 +134,70 @@ class AppState:
 
         def _worker() -> None:
             try:
-                with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
-                    for idx, tid in enumerate(title_ids, 1):
-                        with self.lock:
-                            self.job["current_id"] = tid
-                            self.job["message"] = f"[{idx}/{len(title_ids)}] Hole {tid} auf Intern..."
-
-                        def _prog(part: str, done: int, tot: int, mbs: float) -> None:
-                            with self.lock:
-                                self.job["current_part"] = part
-                                self.job["pct"] = round((done / tot * 100.0) if tot else 0.0, 1)
-                                self.job["mb_s"] = round(mbs, 1)
-
-                        ftp.move_game_to_internal(tid, progress_cb=_prog)
-                        with self.lock:
-                            self.job["done_count"] = idx
-                self.scan()
+                rpi_up = is_rpi_online(self.cfg.ps4_ip)
                 with self.lock:
-                    self.job["running"] = False
-                    self.job["message"] = f"Fertig! {len(title_ids)} Spiele auf Intern verschoben."
+                    self.rpi_online = rpi_up
+
+                if rpi_up:
+                    local_ip = get_local_ip_for(self.cfg.ps4_ip)
+                    with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
+                        for idx, tid in enumerate(title_ids, 1):
+                            with self.lock:
+                                self.job["current_id"] = tid
+                                self.job["message"] = f"[{idx}/{len(title_ids)}] RPI: Installing {tid} natively on PS4..."
+                                self.job["pct"] = round((idx - 1) / max(len(title_ids), 1) * 100.0, 1)
+                            pkgs = ftp.find_usb_pkg_paths(tid)
+                            if not pkgs:
+                                raise FileNotFoundError(f"No USB .pkg found for {tid}")
+                            urls: list[str] = []
+                            for label, usb_dir, entry in pkgs:
+                                token = f"{tid}_{label}.pkg"
+                                with self.lock:
+                                    self.stream_map[token] = (f"{usb_dir}/{entry.name}", entry.size)
+                                urls.append(f"http://{local_ip}:{self.server_port}/api/usb-stream/{token}")
+                            try:
+                                rpi_uninstall_game(self.cfg.ps4_ip, tid)
+                                time.sleep(1.5)
+                            except Exception:
+                                pass
+                            rpi_install_urls(self.cfg.ps4_ip, urls)
+                            with self.lock:
+                                self.job["done_count"] = idx
+                                self.job["pct"] = round(idx / max(len(title_ids), 1) * 100.0, 1)
+                    with self.lock:
+                        self.job["running"] = False
+                        self.job["message"] = (
+                            f"Sent {len(title_ids)} game(s) to Remote Package Installer (Port 12800)! "
+                            "PS4 is installing natively in background (check PS4 Notifications)."
+                        )
+                else:
+                    with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
+                        for idx, tid in enumerate(title_ids, 1):
+                            with self.lock:
+                                self.job["current_id"] = tid
+                                self.job["message"] = f"[{idx}/{len(title_ids)}] Staging {tid} to /data/pkg/..."
+
+                            def _prog(part: str, done: int, tot: int, mbs: float) -> None:
+                                with self.lock:
+                                    self.job["current_part"] = part
+                                    self.job["pct"] = round((done / tot * 100.0) if tot else 0.0, 1)
+                                    self.job["mb_s"] = round(mbs, 1)
+
+                            ftp.move_game_to_internal(tid, progress_cb=_prog)
+                            with self.lock:
+                                self.job["done_count"] = idx
+                    self.scan()
+                    with self.lock:
+                        self.job["running"] = False
+                        self.job["message"] = (
+                            f"Ready in /data/pkg/ ({len(title_ids)} game(s))! "
+                            "Uninstall the old USB shortcut on PS4 and install from GoldHEN Package Installer (saves are kept)."
+                        )
             except Exception as exc:
                 with self.lock:
                     self.job["running"] = False
                     self.job["error"] = str(exc)
-                    self.job["message"] = f"Fehler: {exc}"
+                    self.job["message"] = f"Error: {exc}"
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -293,6 +344,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <button id="btnSaveIni" class="primary" onclick="saveIni()">💾 Save app2usb.ini</button>
       <button id="btnPayload" class="warn" onclick="triggerPayload()">🚀 Run Payload (Port 9090)</button>
       <button id="btnMoveBack" class="success" onclick="moveBack()">⬅️ Move USB → Internal</button>
+      <span id="rpiBadge" class="badge b-int">RPI :12800 OFF (/data/pkg)</span>
+    </div>
+  </div>
+
+  <div class="card progress-box" id="stagedBox" style="border-left-color:var(--green)">
+    <div class="row" style="justify-content:space-between; align-items:flex-start">
+      <div style="flex:1 1 320px">
+        <strong id="stagedTitle">📦 Staged PKGs in /data/pkg/</strong>
+        <div class="muted" id="stagedDesc" style="margin-top:4px"></div>
+      </div>
+      <button class="warn" id="btnCleanStaged" onclick="cleanStaged()">🧹 Clean /data/pkg/</button>
     </div>
   </div>
 
@@ -349,6 +411,11 @@ const I18N = {
     orphanDesc: 'Empty folders or incomplete metadata (without .pkg) on USB from aborted App2USB runs or previous move-backs. These can cause App2USB to skip games. Cleanup safely deletes only empty folders & metadata (never .pkg files).',
     confirmOrphan: (n, ids) => `Do you really want to delete the ${n} incomplete/empty USB leftover folder(s)?\n\nSafety check: Only empty folders & metadata (no .pkg game files) will be removed.\n\nAffected IDs:\n${ids}`,
     orphanCleaned: n => `${n} leftover entries cleaned.`,
+    rpiOn: 'RPI :12800 ON (1-Click Auto)', rpiOff: 'RPI :12800 OFF (Fallback: /data/pkg)',
+    stagedTitle: (n, gb) => `📦 ${n} staged PKG(s) in /data/pkg/ (${gb} GB)`,
+    stagedDesc: 'Ready to install via GoldHEN Package Installer on your PS4 (uninstall old USB shortcut first, saves are kept). Clean up after installation to free space.',
+    stagedBtn: '🧹 Clean /data/pkg/', confirmStaged: (n, list) => `Delete ${n} staged PKG file(s) from /data/pkg/?\n\n${list}`,
+    stagedCleaned: n => `${n} staged PKG(s) deleted.`,
     lockBadge: 'LOCKED', lockTip: 'Locked to Internal (click to unlock)', unlockTip: 'Lock to Internal (prevent moving)',
     orphanBadge: '! USB Leftover', orphanTip: 'Incomplete USB folder without .pkg (can block app2usb)'
   },
@@ -373,6 +440,11 @@ const I18N = {
     orphanDesc: 'Leere Ordner oder unvollständige Metadaten (ohne .pkg) auf USB durch frühere App2USB-Abbrüche oder Rücktransfers. Diese können App2USB blockieren. Das Cleanup löscht sicher nur leere Ordner & Metadaten (niemals .pkg-Dateien).',
     confirmOrphan: (n, ids) => `Möchtest du diese ${n} unvollständigen/leeren USB-Ordner wirklich löschen?\n\nSicherheitscheck: Es werden nur leere Ordner & Metadaten entfernt (keine .pkg-Spieldateien).\n\nBetroffene IDs:\n${ids}`,
     orphanCleaned: n => `${n} Einträge bereinigt.`,
+    rpiOn: 'RPI :12800 AN (1-Klick Auto)', rpiOff: 'RPI :12800 AUS (Fallback: /data/pkg)',
+    stagedTitle: (n, gb) => `📦 ${n} bereitgestellte PKG(s) in /data/pkg/ (${gb} GB)`,
+    stagedDesc: 'Bereit zur Installation im GoldHEN Package Installer auf der PS4 (altes USB-Spiel ggf. vorher löschen, Spielstände bleiben erhalten). Danach hier aufräumen.',
+    stagedBtn: '🧹 /data/pkg/ aufräumen', confirmStaged: (n, list) => `${n} bereitgestellte PKG-Datei(en) aus /data/pkg/ wirklich löschen?\n\n${list}`,
+    stagedCleaned: n => `${n} PKG(s) aus /data/pkg/ gelöscht.`,
     lockBadge: 'GESPERRT', lockTip: 'Auf Intern gesperrt (Klick zum Entsperren)', unlockTip: 'Auf Intern sperren (Schutz vor Verschieben)',
     orphanBadge: '! USB-Rest', orphanTip: 'Unvollständiger USB-Ordner ohne .pkg (kann app2usb blockieren)'
   }
@@ -602,6 +674,20 @@ function render() {
   document.getElementById('barInt').style.width = `${(intB/tot*100).toFixed(1)}%`;
   document.getElementById('barUsb').style.width = `${(usbB/tot*100).toFixed(1)}%`;
 
+  const rpiBadge = document.getElementById('rpiBadge');
+  rpiBadge.textContent = state.rpi_online ? L.rpiOn : L.rpiOff;
+  rpiBadge.className = 'badge ' + (state.rpi_online ? 'b-usb' : 'b-int');
+
+  const staged = state.staged_pkgs || [];
+  const stagedBox = document.getElementById('stagedBox');
+  stagedBox.style.display = staged.length ? 'block' : 'none';
+  if (staged.length) {
+    const sgb = staged.reduce((a, x) => a + x.gb, 0).toFixed(2);
+    document.getElementById('stagedTitle').textContent = L.stagedTitle(staged.length, sgb);
+    document.getElementById('stagedDesc').textContent = L.stagedDesc;
+    document.getElementById('btnCleanStaged').textContent = L.stagedBtn;
+  }
+
   const orphanBox = document.getElementById('orphanBox');
   orphanBox.style.display = orphans.length ? 'block' : 'none';
   if (orphans.length) {
@@ -678,6 +764,18 @@ async function moveBack() {
   } catch (e) { toast(e.message, true); }
 }
 
+async function cleanStaged() {
+  const staged = state.staged_pkgs || [];
+  if (!staged.length) return;
+  const names = staged.map(x => x.name);
+  if (!confirm(t().confirmStaged(names.length, names.join('\n')))) return;
+  try {
+    const res = await api('/api/clean-staged', 'POST', { filenames: names });
+    toast(t().stagedCleaned(res.removed.length));
+    await scanPs4();
+  } catch (e) { toast(e.message, true); }
+}
+
 async function cleanOrphans() {
   const orphans = state.games.filter(g => g.has_orphan_usb).map(g => g.title_id);
   if (!orphans.length) return;
@@ -715,8 +813,82 @@ def make_handler(state: AppState):
                 return {}
             return json.loads(self.rfile.read(length).decode("utf-8"))
 
+        def _parse_range(self, total_size: int) -> tuple[int, int, bool]:
+            rng = self.headers.get("Range")
+            if not rng or not rng.startswith("bytes="):
+                return 0, total_size - 1, False
+            spec = rng[6:].split(",")[0].strip()
+            s_str, e_str = spec.split("-", 1)
+            start = int(s_str) if s_str else 0
+            end = int(e_str) if e_str else total_size - 1
+            end = min(end, total_size - 1)
+            return start, end, True
+
+        def do_HEAD(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path.startswith("/api/usb-stream/"):
+                token = parsed.path.split("/")[-1].strip()
+                info = state.stream_map.get(token)
+                if not info:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                _ftp_path, total_size = info
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(total_size))
+                self.end_headers()
+                return
+            self.send_response(404)
+            self.end_headers()
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/api/usb-stream/"):
+                token = parsed.path.split("/")[-1].strip()
+                info = state.stream_map.get(token)
+                if not info:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                ftp_path, total_size = info
+                start, end, is_partial = self._parse_range(total_size)
+                remaining = end - start + 1
+                self.send_response(206 if is_partial else 200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Accept-Ranges", "bytes")
+                if is_partial:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+                self.send_header("Content-Length", str(remaining))
+                self.end_headers()
+                try:
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, timeout=60.0, usb_mount=state.cfg.usb_mount) as ftp:
+                        assert ftp.ftp is not None
+                        sent_ref = [0]
+
+                        def _cb(chunk: bytes) -> None:
+                            left = remaining - sent_ref[0]
+                            if left <= 0:
+                                raise StopIteration()
+                            piece = chunk[:left]
+                            self.wfile.write(piece)
+                            sent_ref[0] += len(piece)
+                            if sent_ref[0] >= remaining:
+                                raise StopIteration()
+
+                        try:
+                            ftp.ftp.retrbinary(
+                                f"RETR {ftp_path}",
+                                _cb,
+                                blocksize=256 * 1024,
+                                rest=start if start > 0 else None,
+                            )
+                        except StopIteration:
+                            pass
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
             if parsed.path == "/":
                 raw = HTML_PAGE.encode("utf-8")
                 self.send_response(200)
@@ -800,6 +972,13 @@ def make_handler(state: AppState):
                     self._send_json(200, {"ok": True, "job": state.snapshot()["job"]})
                     return
 
+                if parsed.path == "/api/clean-staged":
+                    names = [str(x) for x in body.get("filenames", [])]
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, usb_mount=state.cfg.usb_mount) as ftp:
+                        removed = ftp.clean_staged_pkgs(names)
+                    self._send_json(200, {"ok": True, "removed": removed})
+                    return
+
                 if parsed.path == "/api/clean-orphans":
                     tids = [str(x) for x in body.get("title_ids", [])]
                     with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, usb_mount=state.cfg.usb_mount) as ftp:
@@ -816,7 +995,7 @@ def make_handler(state: AppState):
 
 def run_web_gui(cfg: AppConfig, bind_host: str = "0.0.0.0", port: int = 8765) -> None:
     """Start the local-network Web-GUI HTTP server."""
-    state = AppState(cfg)
+    state = AppState(cfg, server_port=port)
     server = ThreadingHTTPServer((bind_host, port), make_handler(state))
     print(f"PS4 App2USB Web-GUI laeuft auf http://{bind_host}:{port} (Strg+C zum Beenden)", flush=True)
     try:

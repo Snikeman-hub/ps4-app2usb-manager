@@ -23,7 +23,9 @@ A lightweight, **zero-dependency Python 3.10+** tool for jailbroken PS4 consoles
   * **Dry-Run preview:** Shows exact game counts and GB moving `→ USB` and `→ INT` before applying
   * **`app2usb.ini` editor** with read-back verification
   * **Bundled `ps4-app2usb.bin` & BinLoader (`Port 9090`):** Uploads `ps4-app2usb.bin` to `/data/payloads/` if missing and triggers it via BinLoader (with a fallback note for *Payload Guest*)
-  * **Move Back (`USB → Internal`):** Bulk move-back **or direct 1-click `⬅️ INT` button per USB game** — streams base `app.pkg`, `patch.pkg`, and `addcont` DLCs back from USB to Internal via `.tmp`, verifies exact 64-bit size, swaps the symlink atomically, and cleans up empty USB folders using **0 GB** of local disk space
+  * **Move Back (`USB → Internal`, two clean modes):**
+    * **Auto-Mode with Remote Package Installer (`Port 12800`):** If RPI (`FLTZ00003`) is open on your PS4, streams USB PKGs directly over HTTP (`Range`-capable) and triggers native PS4 background installation automatically (0 GB local disk space, 0 GB `/data/pkg/` overhead, saves kept).
+    * **Zero-Setup Fallback (`/data/pkg/`):** Without RPI, safely stages base, patch, and DLC PKGs to `/data/pkg/` for installation via GoldHEN Package Installer — plus a 1-click `🧹 Clean /data/pkg/` cleanup button afterwards.
   * **USB Leftover Cleanup:** Detects empty or incomplete metadata-only folders on `/mnt/usb0/PS4/` (without `.pkg`), explains them in a banner, and removes them safely after confirmation
 * **Headless TUI (`curses`):**
   * Great over SSH or on headless servers
