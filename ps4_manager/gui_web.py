@@ -156,6 +156,8 @@ class AppState:
                                     self.stream_map[token] = (f"{usb_dir}/{entry.name}", entry.size)
                                 urls.append(f"http://{local_ip}:{self.server_port}/api/usb-stream/{token}")
                             try:
+                                # CRITICAL: unlink internal symlinks first so PS4 uninstall cannot truncate the real USB .pkg to 0 bytes!
+                                ftp.unlink_usb_symlinks(tid)
                                 rpi_uninstall_game(self.cfg.ps4_ip, tid)
                                 time.sleep(1.5)
                             except Exception:

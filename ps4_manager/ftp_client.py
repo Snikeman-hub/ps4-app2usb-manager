@@ -363,11 +363,11 @@ class PS4FTPClient:
         found: list[tuple[str, str, ListEntry]] = []
 
         usb_pkg = self._find_usb_pkg(f"{usb_ps4_dir}/{title_id}")
-        if usb_pkg:
+        if usb_pkg and usb_pkg.size > 0:
             found.append(("01_app", f"{usb_ps4_dir}/{title_id}", usb_pkg))
 
         usb_patch = self._find_usb_pkg(f"{usb_ps4_dir}/updates/{title_id}")
-        if usb_patch:
+        if usb_patch and usb_patch.size > 0:
             found.append(("02_patch", f"{usb_ps4_dir}/updates/{title_id}", usb_patch))
 
         try:
@@ -377,12 +377,32 @@ class PS4FTPClient:
                 if not usb_dlc:
                     usb_dlc_dir = f"{usb_ps4_dir}/dlc/{title_id}"
                     usb_dlc = self._find_usb_pkg(usb_dlc_dir)
-                if usb_dlc and not any(x[2].name == usb_dlc.name and x[1] == usb_dlc_dir for x in found):
+                if usb_dlc and usb_dlc.size > 0 and not any(x[2].name == usb_dlc.name and x[1] == usb_dlc_dir for x in found):
                     found.append((f"03_dlc_{dlc_dir}", usb_dlc_dir, usb_dlc))
         except Exception:
             pass
 
         return found
+
+    def unlink_usb_symlinks(self, title_id: str) -> None:
+        """Delete internal USB symlinks BEFORE calling RPI uninstall_game so PS4 cannot truncate the real USB .pkg to 0 bytes."""
+        assert self.ftp is not None
+        for folder, fname in ((f"/user/app/{title_id}", "app.pkg"), (f"/user/patch/{title_id}", "patch.pkg")):
+            try:
+                entries = self.list_dir(folder)
+                entry = next((e for e in entries if e.name == fname), None)
+                if entry and entry.is_usb:
+                    self.ftp.delete(f"{folder}/{fname}")
+            except Exception:
+                pass
+        try:
+            for dlc_dir in self.nlst(f"/user/addcont/{title_id}"):
+                entries = self.list_dir(f"/user/addcont/{title_id}/{dlc_dir}")
+                entry = next((e for e in entries if e.name == "ac.pkg"), None)
+                if entry and entry.is_usb:
+                    self.ftp.delete(f"/user/addcont/{title_id}/{dlc_dir}/ac.pkg")
+        except Exception:
+            pass
 
     def list_staged_pkgs(self) -> list[dict]:
         """List staged game PKGs inside /data/pkg created by move-back."""

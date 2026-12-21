@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.2.1] - 2026-12-21
+### Fixed
+- **Critical RPI safety fix:** Unlink internal USB symlinks (`/user/app/<ID>/app.pkg`, `patch.pkg`, `ac.pkg`) via FTP **before** calling `rpi_uninstall_game`, preventing OrbisOS `SceAppInstUtil` from truncating the real `.pkg` on USB to 0 bytes.
+- Ignore 0-byte `.pkg` files in `find_usb_pkg_paths()`.
+
 ## [v1.2.0] - 2026-12-21
 ### Fixed
 - **CE-30012-6 fix for `USB → Internal` move-back:** Direct FTP overwrite of `/user/app/<ID>/app.pkg` fails to boot on OrbisOS (`CE-30012-6`). Replaced with two clean, native PS4 installation paths.
