@@ -179,6 +179,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
   button.danger { background: #b62324; border-color: var(--red); color: #fff; }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .lang-btn { padding: 6px 10px; font-size: 0.82rem; border-color: var(--accent); }
+  .btn-sm { padding: 5px 8px; font-size: 0.8rem; min-height: 32px; }
+  .cell-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
   .stat-val { font-size: 1.35rem; font-weight: 700; margin-top: 4px; }
   .muted { color: var(--muted); font-size: 0.85rem; }
@@ -340,6 +342,8 @@ const I18N = {
     iniSaved: n => `app2usb.ini saved (${n} entries).`, payloadSent: b => `Payload (${b} bytes) sent! If nothing starts after "Payload received", launch ps4-app2usb.bin via Payload Guest.`,
     noneToMove: 'No USB games unchecked for moving back.',
     confirmMove: n => `Move ${n} games from USB back to Internal via FTP?`,
+    confirmMoveOne: (title, gb) => `Move "${title}" (${gb} GB) from USB back to Internal via FTP?`,
+    oneBackTip: 'Move only this game back to Internal',
     moveStarted: 'Move-back started!', orphanBtn: n => `🧹 Clean ${n} USB leftover folder(s)`,
     orphanTitle: n => `⚠️ ${n} USB leftover folder(s) detected`,
     orphanDesc: 'Empty folders or incomplete metadata (without .pkg) on USB from aborted App2USB runs or previous move-backs. These can cause App2USB to skip games. Cleanup safely deletes only empty folders & metadata (never .pkg files).',
@@ -362,6 +366,8 @@ const I18N = {
     iniSaved: n => `app2usb.ini gespeichert (${n} Einträge).`, payloadSent: b => `Payload (${b} Bytes) gesendet! Falls nach "Payload received" nichts startet, ps4-app2usb.bin über Payload Guest starten.`,
     noneToMove: 'Keine USB-Spiele zum Zurückholen abgewählt.',
     confirmMove: n => `${n} Spiele jetzt per FTP von USB zurück auf Intern verschieben?`,
+    confirmMoveOne: (title, gb) => `"${title}" (${gb} GB) jetzt per FTP von USB zurück auf Intern verschieben?`,
+    oneBackTip: 'Nur dieses eine Spiel zurück auf Intern holen',
     moveStarted: 'Rücktransfer gestartet!', orphanBtn: n => `🧹 ${n} USB-Reste bereinigen`,
     orphanTitle: n => `⚠️ ${n} verwaiste USB-Ordner erkannt`,
     orphanDesc: 'Leere Ordner oder unvollständige Metadaten (ohne .pkg) auf USB durch frühere App2USB-Abbrüche oder Rücktransfers. Diese können App2USB blockieren. Das Cleanup löscht sicher nur leere Ordner & Metadaten (niemals .pkg-Dateien).',
@@ -621,7 +627,7 @@ function render() {
       <td class="c-id"><code>${g.title_id}</code> <span class="muted">v${g.app_ver}</span> <span class="badge m-loc ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
       <td class="c-loc"><span class="badge ${g.location==='INT'?'b-int':'b-usb'}">${g.location}</span></td>
       <td class="c-size">${g.app_gb.toFixed(2)} GB</td>
-      <td class="c-pin"><button onclick="togglePin('${g.title_id}')" title="${isPin?L.lockTip:L.unlockTip}">${isPin?'🔒':'🔓'}</button></td>
+      <td class="c-pin"><div class="cell-actions">${g.location==='USB'&&!g.is_homebrew?`<button class="btn-sm success" onclick="moveOneBack('${g.title_id}')" title="${L.oneBackTip}">⬅️ INT</button>`:''}<button class="btn-sm" onclick="togglePin('${g.title_id}')" title="${isPin?L.lockTip:L.unlockTip}">${isPin?'🔒':'🔓'}</button></div></td>
     `;
     tbody.appendChild(tr);
   }
@@ -643,6 +649,20 @@ async function triggerPayload() {
     await saveIni();
     const res = await api('/api/trigger-payload', 'POST');
     toast(t().payloadSent(res.bytes));
+  } catch (e) { toast(e.message, true); }
+}
+
+async function moveOneBack(tid) {
+  const g = state.games.find(x => x.title_id === tid);
+  if (!g) return;
+  if (!confirm(t().confirmMoveOne(g.title, g.app_gb.toFixed(2)))) return;
+  try {
+    desiredUsb.delete(tid);
+    render();
+    await saveIni();
+    const res = await api('/api/move-back', 'POST', { title_ids: [tid] });
+    updateJobUI(res.job);
+    toast(t().moveStarted);
   } catch (e) { toast(e.message, true); }
 }
 

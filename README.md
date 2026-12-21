@@ -23,7 +23,7 @@ A lightweight, **zero-dependency Python 3.10+** tool for jailbroken PS4 consoles
   * **Dry-Run preview:** Shows exact game counts and GB moving `→ USB` and `→ INT` before applying
   * **`app2usb.ini` editor** with read-back verification
   * **Bundled `ps4-app2usb.bin` & BinLoader (`Port 9090`):** Uploads `ps4-app2usb.bin` to `/data/payloads/` if missing and triggers it via BinLoader (with a fallback note for *Payload Guest*)
-  * **Move Back (`USB → Internal`):** Streams base `app.pkg`, `patch.pkg`, and `addcont` DLCs back from USB to Internal via `.tmp`, verifies exact 64-bit size, swaps the symlink atomically, and cleans up empty USB folders using **0 GB** of local disk space
+  * **Move Back (`USB → Internal`):** Bulk move-back **or direct 1-click `⬅️ INT` button per USB game** — streams base `app.pkg`, `patch.pkg`, and `addcont` DLCs back from USB to Internal via `.tmp`, verifies exact 64-bit size, swaps the symlink atomically, and cleans up empty USB folders using **0 GB** of local disk space
   * **USB Leftover Cleanup:** Detects empty or incomplete metadata-only folders on `/mnt/usb0/PS4/` (without `.pkg`), explains them in a banner, and removes them safely after confirmation
 * **Headless TUI (`curses`):**
   * Great over SSH or on headless servers

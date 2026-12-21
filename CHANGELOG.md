@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.1.0] - 2026-12-21
+### Added
+- Direct per-game **1-click `⬅️ INT` button** on every USB game row/card (desktop & mobile) to move a single game back from USB to Internal without touching other checkboxes.
+
 ## [v1.0.0] - 2026-12-19
 ### Added
 - `config.example.json` anonymized configuration template and hardened `.gitignore` against secrets/runtime data.
