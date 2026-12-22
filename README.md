@@ -23,9 +23,9 @@ A lightweight, **zero-dependency Python 3.10+** tool for jailbroken PS4 consoles
   * **Dry-Run preview:** Shows exact game counts and GB moving `→ USB` and `→ INT` before applying
   * **`app2usb.ini` editor** with read-back verification
   * **Bundled `ps4-app2usb.bin` & BinLoader (`Port 9090`):** Uploads `ps4-app2usb.bin` to `/data/payloads/` if missing and triggers it via BinLoader (with a fallback note for *Payload Guest*)
-  * **Move Back (`USB → Internal`, two clean modes):**
-    * **Auto-Mode with Remote Package Installer (`Port 12800`):** If RPI (`FLTZ00003`) is open on your PS4, streams USB PKGs directly over HTTP (`Range`-capable) and triggers native PS4 background installation automatically (0 GB local disk space, 0 GB `/data/pkg/` overhead, saves kept).
-    * **Zero-Setup Fallback (`/data/pkg/`):** Without RPI, safely stages base, patch, and DLC PKGs to `/data/pkg/` for installation via GoldHEN Package Installer — plus a 1-click `🧹 Clean /data/pkg/` cleanup button afterwards.
+  * **Move Back (`USB → Internal`, automatic smart routing):**
+    * **Packages `≤ 2 GiB` with Remote Package Installer (`Port 12800`):** Unlinks internal USB symlinks first (prevents OrbisOS from truncating the real USB `.pkg` to 0 bytes), streams PKGs directly over HTTP (`Range`-capable), and triggers native PS4 background installation automatically (saves kept).
+    * **Packages `≥ 2 GiB` or without RPI (`/data/pkg/` staging):** Automatically stages base, patch, and DLC PKGs sequentially into `/data/pkg/` (0 `REST` offsets, 0 GB local disk space, USB files and saves untouched) for clean installation via GoldHEN Package Installer — plus a 1-click `🧹 Clean /data/pkg/` cleanup button afterwards.
   * **USB Leftover Cleanup:** Detects empty or incomplete metadata-only folders on `/mnt/usb0/PS4/` (without `.pkg`), explains them in a banner, and removes them safely after confirmation
 * **Headless TUI (`curses`):**
   * Great over SSH or on headless servers
@@ -157,6 +157,8 @@ python3 -m ps4_manager --ip 192.168.2.179 trigger-payload
 ## Technical Notes (GoldHEN)
 
 * **4 GB `SIZE` Overflow in GoldHEN FTP:** GoldHEN's FTP `SIZE` command uses a 32-bit unsigned integer (`uint32_t`) and wraps at 4 GB. This tool uses 64-bit `LIST` parsing for all file size checks and verifications.
+* **2 GiB `REST` Overflow in GoldHEN FTP v2.2:** GoldHEN FTP `v2.2` fails with `550 File unavailable` on `RETR` after `REST >= 0x80000000` (signed 32-bit overflow). Because Remote Package Installer (`FLTZ00003`) requires HTTP `Range` (`206 Partial Content`), packages `>= 2 GiB` are automatically routed through sequential `/data/pkg/` staging instead.
+* **Symlink Safety on Uninstall (`CE-30012-6` / 0-byte fix):** Direct FTP overwrite of `/user/app/<ID>/app.pkg` fails to boot with `CE-30012-6` on OrbisOS. In RPI mode, internal USB symlinks are always unlinked via FTP **before** calling `uninstall_game` so OrbisOS cannot truncate the real `.pkg` on USB to 0 bytes.
 * **BinLoader (`Port 9090`):** On some firmware/GoldHEN builds, raw `.bin` payloads sent via BinLoader may show *"Payload received"* without executing. If that happens, run `ps4-app2usb.bin` directly via **Payload Guest** on your PS4.
 
 ---
