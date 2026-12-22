@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.2.2] - 2026-12-22
+### Fixed
+- Poll `rpi_is_exists()` after `rpi_uninstall_game()` and retry `/api/install` up to 3 times (3s delay) so OrbisOS finishes unregistering the game before native installation begins.
+
 ## [v1.2.1] - 2026-12-21
 ### Fixed
 - **Critical RPI safety fix:** Unlink internal USB symlinks (`/user/app/<ID>/app.pkg`, `patch.pkg`, `ac.pkg`) via FTP **before** calling `rpi_uninstall_game`, preventing OrbisOS `SceAppInstUtil` from truncating the real `.pkg` on USB to 0 bytes.

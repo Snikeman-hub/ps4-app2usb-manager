@@ -48,6 +48,12 @@ def _rpi_post(ps4_ip: str, path: str, payload: dict[str, Any], port: int = DEFAU
         return json.loads(raw) if raw else {"status": "ok"}
 
 
+def rpi_is_exists(ps4_ip: str, title_id: str, port: int = DEFAULT_RPI_PORT) -> bool:
+    """Return True if title_id is currently registered on the PS4."""
+    res = _rpi_post(ps4_ip, "/api/is_exists", {"title_id": title_id}, port=port)
+    return str(res.get("exists", "false")).lower() == "true"
+
+
 def rpi_uninstall_game(ps4_ip: str, title_id: str, port: int = DEFAULT_RPI_PORT) -> dict[str, Any]:
     """Uninstall an existing game shortcut (keeps save data) via RPI."""
     return _rpi_post(ps4_ip, "/api/uninstall_game", {"title_id": title_id}, port=port)

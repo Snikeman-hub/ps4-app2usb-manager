@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from .app2usb import App2USBIni, send_payload_binloader
 from .config import AppConfig, discover_ps4_ftp, save_config
 from .ftp_client import GameInfo, PS4FTPClient
-from .rpi import get_local_ip_for, is_rpi_online, rpi_install_urls, rpi_uninstall_game
+from .rpi import get_local_ip_for, is_rpi_online, rpi_install_urls, rpi_is_exists, rpi_uninstall_game
 
 
 class AppState:
@@ -159,10 +159,26 @@ class AppState:
                                 # CRITICAL: unlink internal symlinks first so PS4 uninstall cannot truncate the real USB .pkg to 0 bytes!
                                 ftp.unlink_usb_symlinks(tid)
                                 rpi_uninstall_game(self.cfg.ps4_ip, tid)
-                                time.sleep(1.5)
+                                for _ in range(10):
+                                    time.sleep(1.5)
+                                    try:
+                                        if not rpi_is_exists(self.cfg.ps4_ip, tid):
+                                            break
+                                    except Exception:
+                                        pass
                             except Exception:
                                 pass
-                            rpi_install_urls(self.cfg.ps4_ip, urls)
+                            last_err: Optional[Exception] = None
+                            for attempt in range(3):
+                                try:
+                                    rpi_install_urls(self.cfg.ps4_ip, urls)
+                                    last_err = None
+                                    break
+                                except Exception as exc:
+                                    last_err = exc
+                                    time.sleep(3.0)
+                            if last_err is not None:
+                                raise last_err
                             with self.lock:
                                 self.job["done_count"] = idx
                                 self.job["pct"] = round(idx / max(len(title_ids), 1) * 100.0, 1)
