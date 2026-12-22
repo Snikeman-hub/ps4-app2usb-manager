@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.2.4] - 2026-12-22
+### Fixed
+- **Auto-route `USB → Internal` by file size:** RPI (`Port 12800`) requires HTTP `Range` (`206 Partial Content`), while GoldHEN FTP `v2.2` overflows signed 32-bit `REST` at `2 GiB` (`0x80000000`). Restored `Accept-Ranges: bytes` + `206` for packages `<= 2 GiB`, and automatically stage packages `>= 2 GiB` sequentially into `/data/pkg/` (zero `REST`, zero local disk space).
+
 ## [v1.2.3] - 2026-12-22
 ### Fixed
 - **Bypass GoldHEN FTP v2.2 2 GiB `REST` overflow (`0x80000000`):** `/api/usb-stream/` now advertises `Accept-Ranges: none` and streams sequentially from byte 0 (`512 KiB` chunks) instead of issuing FTP `REST` offsets > 2 GiB (which failed with `550 File unavailable` / PS4 error `0x8099002C`).

@@ -142,13 +142,31 @@ class AppState:
                     local_ip = get_local_ip_for(self.cfg.ps4_ip)
                     with PS4FTPClient(self.cfg.ps4_ip, self.cfg.ftp_port, usb_mount=self.cfg.usb_mount) as ftp:
                         for idx, tid in enumerate(title_ids, 1):
+                            pkgs = ftp.find_usb_pkg_paths(tid)
+                            if not pkgs:
+                                raise FileNotFoundError(f"No USB .pkg found for {tid}")
+                            # GoldHEN FTP v2.2 REST overflows signed int32 at 2 GiB (0x80000000),
+                            # while RPI requires HTTP Range (206). Auto-fallback to /data/pkg/ staging for > 2 GiB.
+                            if any(entry.size >= 0x80000000 for _lbl, _d, entry in pkgs):
+                                with self.lock:
+                                    self.job["current_id"] = tid
+                                    self.job["message"] = f"[{idx}/{len(title_ids)}] >2 GiB: staging {tid} to /data/pkg/..."
+
+                                def _prog_big(part: str, done: int, tot: int, mbs: float) -> None:
+                                    with self.lock:
+                                        self.job["current_part"] = part
+                                        self.job["pct"] = round((done / tot * 100.0) if tot else 0.0, 1)
+                                        self.job["mb_s"] = round(mbs, 1)
+
+                                ftp.move_game_to_internal(tid, progress_cb=_prog_big)
+                                with self.lock:
+                                    self.job["done_count"] = idx
+                                continue
+
                             with self.lock:
                                 self.job["current_id"] = tid
                                 self.job["message"] = f"[{idx}/{len(title_ids)}] RPI: Installing {tid} natively on PS4..."
                                 self.job["pct"] = round((idx - 1) / max(len(title_ids), 1) * 100.0, 1)
-                            pkgs = ftp.find_usb_pkg_paths(tid)
-                            if not pkgs:
-                                raise FileNotFoundError(f"No USB .pkg found for {tid}")
                             urls: list[str] = []
                             for label, usb_dir, entry in pkgs:
                                 token = f"{tid}_{label}.pkg"
@@ -854,7 +872,7 @@ def make_handler(state: AppState):
                 _ftp_path, total_size = info
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Accept-Ranges", "none")
+                self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Content-Length", str(total_size))
                 self.end_headers()
                 return
@@ -871,33 +889,36 @@ def make_handler(state: AppState):
                     self.end_headers()
                     return
                 ftp_path, total_size = info
-                # Avoid GoldHEN FTP v2.2 signed 32-bit REST overflow (> 2 GiB):
-                # advertise Accept-Ranges: none and stream sequentially from byte 0.
-                self.send_response(200)
+                start, end, is_partial = self._parse_range(total_size)
+                remaining = end - start + 1
+                self.send_response(206 if is_partial else 200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Accept-Ranges", "none")
-                self.send_header("Content-Length", str(total_size))
+                self.send_header("Accept-Ranges", "bytes")
+                if is_partial:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+                self.send_header("Content-Length", str(remaining))
                 self.end_headers()
                 try:
-                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, timeout=120.0, usb_mount=state.cfg.usb_mount) as ftp:
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, timeout=60.0, usb_mount=state.cfg.usb_mount) as ftp:
                         assert ftp.ftp is not None
                         sent_ref = [0]
 
                         def _cb(chunk: bytes) -> None:
-                            left = total_size - sent_ref[0]
+                            left = remaining - sent_ref[0]
                             if left <= 0:
                                 raise StopIteration()
                             piece = chunk[:left]
                             self.wfile.write(piece)
                             sent_ref[0] += len(piece)
-                            if sent_ref[0] >= total_size:
+                            if sent_ref[0] >= remaining:
                                 raise StopIteration()
 
                         try:
                             ftp.ftp.retrbinary(
                                 f"RETR {ftp_path}",
                                 _cb,
-                                blocksize=512 * 1024,
+                                blocksize=256 * 1024,
+                                rest=start if start > 0 else None,
                             )
                         except StopIteration:
                             pass
