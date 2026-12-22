@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.2.3] - 2026-12-22
+### Fixed
+- **Bypass GoldHEN FTP v2.2 2 GiB `REST` overflow (`0x80000000`):** `/api/usb-stream/` now advertises `Accept-Ranges: none` and streams sequentially from byte 0 (`512 KiB` chunks) instead of issuing FTP `REST` offsets > 2 GiB (which failed with `550 File unavailable` / PS4 error `0x8099002C`).
+
 ## [v1.2.2] - 2026-12-22
 ### Fixed
 - Poll `rpi_is_exists()` after `rpi_uninstall_game()` and retry `/api/install` up to 3 times (3s delay) so OrbisOS finishes unregistering the game before native installation begins.

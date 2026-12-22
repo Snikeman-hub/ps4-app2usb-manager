@@ -854,7 +854,7 @@ def make_handler(state: AppState):
                 _ftp_path, total_size = info
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Accept-Ranges", "none")
                 self.send_header("Content-Length", str(total_size))
                 self.end_headers()
                 return
@@ -871,36 +871,33 @@ def make_handler(state: AppState):
                     self.end_headers()
                     return
                 ftp_path, total_size = info
-                start, end, is_partial = self._parse_range(total_size)
-                remaining = end - start + 1
-                self.send_response(206 if is_partial else 200)
+                # Avoid GoldHEN FTP v2.2 signed 32-bit REST overflow (> 2 GiB):
+                # advertise Accept-Ranges: none and stream sequentially from byte 0.
+                self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Accept-Ranges", "bytes")
-                if is_partial:
-                    self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
-                self.send_header("Content-Length", str(remaining))
+                self.send_header("Accept-Ranges", "none")
+                self.send_header("Content-Length", str(total_size))
                 self.end_headers()
                 try:
-                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, timeout=60.0, usb_mount=state.cfg.usb_mount) as ftp:
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, timeout=120.0, usb_mount=state.cfg.usb_mount) as ftp:
                         assert ftp.ftp is not None
                         sent_ref = [0]
 
                         def _cb(chunk: bytes) -> None:
-                            left = remaining - sent_ref[0]
+                            left = total_size - sent_ref[0]
                             if left <= 0:
                                 raise StopIteration()
                             piece = chunk[:left]
                             self.wfile.write(piece)
                             sent_ref[0] += len(piece)
-                            if sent_ref[0] >= remaining:
+                            if sent_ref[0] >= total_size:
                                 raise StopIteration()
 
                         try:
                             ftp.ftp.retrbinary(
                                 f"RETR {ftp_path}",
                                 _cb,
-                                blocksize=256 * 1024,
-                                rest=start if start > 0 else None,
+                                blocksize=512 * 1024,
                             )
                         except StopIteration:
                             pass
