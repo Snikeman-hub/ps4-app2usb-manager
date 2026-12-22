@@ -25,7 +25,10 @@ A lightweight, **zero-dependency Python 3.10+** tool for jailbroken PS4 consoles
   * **Bundled `ps4-app2usb.bin` & BinLoader (`Port 9090`):** Uploads `ps4-app2usb.bin` to `/data/payloads/` if missing and triggers it via BinLoader (with a fallback note for *Payload Guest*)
   * **Move Back (`USB → Internal`, automatic smart routing):**
     * **Packages `≤ 2 GiB` with Remote Package Installer (`Port 12800`):** Unlinks internal USB symlinks first (prevents OrbisOS from truncating the real USB `.pkg` to 0 bytes), streams PKGs directly over HTTP (`Range`-capable), and triggers native PS4 background installation automatically (saves kept).
-    * **Packages `≥ 2 GiB` or without RPI (`/data/pkg/` staging):** Automatically stages base, patch, and DLC PKGs sequentially into `/data/pkg/` (0 `REST` offsets, 0 GB local disk space, USB files and saves untouched) for clean installation via GoldHEN Package Installer — plus a 1-click `🧹 Clean /data/pkg/` cleanup button afterwards.
+    * **Packages `≥ 2 GiB` or without RPI (`/data/pkg/` staging):** Automatically stages base, patch, and DLC PKGs sequentially into `/data/pkg/` (0 `REST` offsets, 0 GB local disk space, USB files and saves untouched). Then follow the **3-step banner** in the Web-GUI:
+      1. Click **`🗑️ Uninstall old shortcuts (RPI)`** (optional, requires RPI open — safely removes only old shortcuts whose `.pkg` is verified in `/data/pkg/`, keeps saves intact).
+      2. On PS4: open **GoldHEN → Package Installer → Install All**.
+      3. Click **`🧹 Clean /data/pkg/`** to free disk space.
   * **USB Leftover Cleanup:** Detects empty or incomplete metadata-only folders on `/mnt/usb0/PS4/` (without `.pkg`), explains them in a banner, and removes them safely after confirmation
 * **Headless TUI (`curses`):**
   * Great over SSH or on headless servers

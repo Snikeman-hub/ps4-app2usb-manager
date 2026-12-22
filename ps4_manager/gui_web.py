@@ -390,7 +390,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <strong id="stagedTitle">📦 Staged PKGs in /data/pkg/</strong>
         <div class="muted" id="stagedDesc" style="margin-top:4px"></div>
       </div>
-      <button class="warn" id="btnCleanStaged" onclick="cleanStaged()">🧹 Clean /data/pkg/</button>
+      <div class="row" style="gap:8px; flex-wrap:wrap">
+        <button class="danger" id="btnUninstallStaged" onclick="uninstallStaged()">🗑️ Uninstall old shortcuts (RPI)</button>
+        <button class="warn" id="btnCleanStaged" onclick="cleanStaged()">🧹 Clean /data/pkg/</button>
+      </div>
     </div>
   </div>
 
@@ -449,8 +452,11 @@ const I18N = {
     orphanCleaned: n => `${n} leftover entries cleaned.`,
     rpiOn: 'RPI :12800 ON (1-Click Auto)', rpiOff: 'RPI :12800 OFF (Fallback: /data/pkg)',
     stagedTitle: (n, gb) => `📦 ${n} staged PKG(s) in /data/pkg/ (${gb} GB)`,
-    stagedDesc: 'Ready to install via GoldHEN Package Installer on your PS4 (uninstall old USB shortcut first, saves are kept). Clean up after installation to free space.',
+    stagedDesc: '1) Click "Uninstall old shortcuts" (with RPI open; saves & /data/pkg/ stay 100% safe)  •  2) On PS4: GoldHEN → Package Installer → Install All  •  3) Click "Clean /data/pkg/" to free space.',
     stagedBtn: '🧹 Clean /data/pkg/', confirmStaged: (n, list) => `Delete ${n} staged PKG file(s) from /data/pkg/?\n\n${list}`,
+    stagedUninstallBtn: '🗑️ Uninstall old shortcuts (RPI)',
+    confirmUninstallStaged: (n, ids) => `Uninstall ${n} old PS4 shortcut(s) via RPI?\n\nSafety check: Their .pkg files are safely stored in /data/pkg/ and save data is kept.\nAfterwards press "Install All" in GoldHEN Package Installer.\n\nIDs: ${ids}`,
+    stagedUninstalled: n => `${n} old shortcut(s) uninstalled. Now run "Install All" in GoldHEN Package Installer!`,
     stagedCleaned: n => `${n} staged PKG(s) deleted.`,
     lockBadge: 'LOCKED', lockTip: 'Locked to Internal (click to unlock)', unlockTip: 'Lock to Internal (prevent moving)',
     orphanBadge: '! USB Leftover', orphanTip: 'Incomplete USB folder without .pkg (can block app2usb)'
@@ -478,8 +484,11 @@ const I18N = {
     orphanCleaned: n => `${n} Einträge bereinigt.`,
     rpiOn: 'RPI :12800 AN (1-Klick Auto)', rpiOff: 'RPI :12800 AUS (Fallback: /data/pkg)',
     stagedTitle: (n, gb) => `📦 ${n} bereitgestellte PKG(s) in /data/pkg/ (${gb} GB)`,
-    stagedDesc: 'Bereit zur Installation im GoldHEN Package Installer auf der PS4 (altes USB-Spiel ggf. vorher löschen, Spielstände bleiben erhalten). Danach hier aufräumen.',
+    stagedDesc: '1) "Alte Kacheln entfernen" klicken (RPI offen; Spielstände & /data/pkg/ bleiben 100 % heil)  •  2) PS4: GoldHEN → Package Installer → Install All  •  3) "/data/pkg/ aufräumen" klicken.',
     stagedBtn: '🧹 /data/pkg/ aufräumen', confirmStaged: (n, list) => `${n} bereitgestellte PKG-Datei(en) aus /data/pkg/ wirklich löschen?\n\n${list}`,
+    stagedUninstallBtn: '🗑️ Alte Kacheln entfernen (RPI)',
+    confirmUninstallStaged: (n, ids) => `${n} alte PS4-Kachel(n) über RPI deinstallieren?\n\nSicherheitscheck: Die echten .pkg-Dateien liegen sicher in /data/pkg/ und deine Spielstände bleiben erhalten.\nDanach einfach im GoldHEN Package Installer "Install All" drücken.\n\nIDs: ${ids}`,
+    stagedUninstalled: n => `${n} alte Kachel(n) entfernt. Jetzt im GoldHEN Package Installer "Install All" starten!`,
     stagedCleaned: n => `${n} PKG(s) aus /data/pkg/ gelöscht.`,
     lockBadge: 'GESPERRT', lockTip: 'Auf Intern gesperrt (Klick zum Entsperren)', unlockTip: 'Auf Intern sperren (Schutz vor Verschieben)',
     orphanBadge: '! USB-Rest', orphanTip: 'Unvollständiger USB-Ordner ohne .pkg (kann app2usb blockieren)'
@@ -722,6 +731,9 @@ function render() {
     document.getElementById('stagedTitle').textContent = L.stagedTitle(staged.length, sgb);
     document.getElementById('stagedDesc').textContent = L.stagedDesc;
     document.getElementById('btnCleanStaged').textContent = L.stagedBtn;
+    const btnUni = document.getElementById('btnUninstallStaged');
+    btnUni.textContent = L.stagedUninstallBtn;
+    btnUni.style.display = state.rpi_online ? 'inline-block' : 'none';
   }
 
   const orphanBox = document.getElementById('orphanBox');
@@ -797,6 +809,18 @@ async function moveBack() {
     const res = await api('/api/move-back', 'POST', { title_ids: toMove });
     updateJobUI(res.job);
     toast(t().moveStarted);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function uninstallStaged() {
+  const staged = state.staged_pkgs || [];
+  const ids = Array.from(new Set(staged.map(x => x.name.split('_')[0]).filter(Boolean)));
+  if (!ids.length) return;
+  if (!confirm(t().confirmUninstallStaged(ids.length, ids.join(', ')))) return;
+  try {
+    const res = await api('/api/uninstall-staged', 'POST', { title_ids: ids });
+    toast(t().stagedUninstalled(res.uninstalled.length));
+    await scanPs4();
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1006,6 +1030,24 @@ def make_handler(state: AppState):
                     tids = [str(x) for x in body.get("title_ids", [])]
                     state.start_move_back(tids)
                     self._send_json(200, {"ok": True, "job": state.snapshot()["job"]})
+                    return
+
+                if parsed.path == "/api/uninstall-staged":
+                    tids = [str(x).strip() for x in body.get("title_ids", []) if str(x).strip()]
+                    if not is_rpi_online(state.cfg.ps4_ip):
+                        raise RuntimeError("Remote Package Installer (Port 12800) is not running on PS4.")
+                    uninstalled: list[str] = []
+                    with PS4FTPClient(state.cfg.ps4_ip, state.cfg.ftp_port, usb_mount=state.cfg.usb_mount) as ftp:
+                        staged_names = {x["name"] for x in ftp.list_staged_pkgs()}
+                        for tid in tids:
+                            # Safety guard: only uninstall if a matching staged base PKG is safely present in /data/pkg/
+                            if not any(name.startswith(tid) and name.endswith(".pkg") for name in staged_names):
+                                continue
+                            ftp.unlink_usb_symlinks(tid)
+                            rpi_uninstall_game(state.cfg.ps4_ip, tid)
+                            uninstalled.append(tid)
+                            time.sleep(0.5)
+                    self._send_json(200, {"ok": True, "uninstalled": uninstalled})
                     return
 
                 if parsed.path == "/api/clean-staged":

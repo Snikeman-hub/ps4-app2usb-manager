@@ -3,6 +3,11 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.3.0] - 2026-12-22
+### Added
+- **Batch uninstall for staged games (`🗑️ Uninstall old shortcuts (RPI)`):** Safety-guarded endpoint `/api/uninstall-staged` + button in the `/data/pkg/` banner (shown when RPI `12800` is online). Only uninstalls old PS4 shortcuts if their real `.pkg` is safely present in `/data/pkg/` (unlinks USB symlinks first, keeps save data intact).
+- Clear **3-step workflow** directly inside the `/data/pkg/` Web-GUI banner (EN/DE) and `README.md`.
+
 ## [v1.2.4] - 2026-12-22
 ### Fixed
 - **Auto-route `USB → Internal` by file size:** RPI (`Port 12800`) requires HTTP `Range` (`206 Partial Content`), while GoldHEN FTP `v2.2` overflows signed 32-bit `REST` at `2 GiB` (`0x80000000`). Restored `Accept-Ranges: bytes` + `206` for packages `<= 2 GiB`, and automatically stage packages `>= 2 GiB` sequentially into `/data/pkg/` (zero `REST`, zero local disk space).
